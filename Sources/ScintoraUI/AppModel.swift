@@ -2,6 +2,7 @@
 import AppKit
 import Observation
 import SystemConfiguration
+import ScintoraAI
 import ScintoraCore
 import ScintoraHolder
 import ScintoraRender
@@ -16,7 +17,7 @@ import ScintoraRender
     public var profileTab = ProfileTab.text
     public var sought = ""
     public var editing = "standard"
-    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; pass(from: oldValue) } } }
+    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.ai != oldValue.ai { modelsChanged(oldValue.ai) }; if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; pass(from: oldValue) } } }
     public var book: SessionBook { didSet { if book != oldValue { saveSoon() } } }
     /// Which sessions are on screen, and how they share the window. Nil shows none.
     public var layout: Pane? { didSet { if layout != oldValue { saveSoon() } } }
@@ -38,12 +39,27 @@ import ScintoraRender
     public let still: Bool
     /// A picture taken of a real window draws the terminal as the app does.
     public var live = false
+    /// What the search for models found, runner by runner.
+    public var reports: [RunnerReport] = []
+    public var isLooking = false
+    public var lookedAt: Date?
+    public var index = CommandIndex()
+    public var prompts: [String: PromptModel] = [:]
+    @ObservationIgnored public var pastLines: [PastCommand] = []
+    @ObservationIgnored var pastRead = 0
+    @ObservationIgnored var learnedAt: Date?
+    @ObservationIgnored var lookAgain: Task<Void, Never>?
+    @ObservationIgnored let host = ModelHost()
+    /// Tests answer here instead of a model.
+    @ObservationIgnored var adapter: ((FoundModel) throws -> any Adapter)?
+    @ObservationIgnored var editors = NSMapTable<NSString, PromptEditor>.strongToWeakObjects()
     @ObservationIgnored var terminals = NSMapTable<NSString, TerminalView>.strongToWeakObjects()
     @ObservationIgnored var keysChanged: (() -> Void)?
     @ObservationIgnored private var mirrors: [String: SessionMirror] = [:]
     @ObservationIgnored private var watchers: [String: SessionMirror] = [:]
     @ObservationIgnored private var connecting: Set<String> = []
     @ObservationIgnored private var tries: [String: Int] = [:]
+    private var fontsFound = 0
     @ObservationIgnored private var fonts: [String: TerminalFont] = [:]
     @ObservationIgnored private var looked: [String: UInt64] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -69,8 +85,12 @@ import ScintoraRender
     public func profile(of id: String?) -> Profile { settings.profile(id.flatMap { status[$0]?.info.profile }) }
     public func colors(of p: Profile) -> TerminalColors { p.colors(p.theme(settings.general.theme, macIsDark: macIsDark)) }
     public func font(of p: Profile) -> TerminalFont {
-        let k = "\(p.fontFamily)|\(p.fontSize)|\(p.lineHeight)|\(p.letterSpacing)|\(p.smooth)"; if let f = fonts[k] { return f }; if fonts.count > 12 { fonts = [:] }
-        let f = TerminalFont(family: p.fontFamily, size: p.fontSize, lineHeight: p.lineHeight, letterSpacing: p.letterSpacing, smooth: p.smooth); fonts[k] = f; return f
+        _ = fontsFound; let k = "\(p.fontFamily)|\(p.fontSize)|\(p.lineHeight)|\(p.letterSpacing)|\(p.smooth)"; if let f = fonts[k] { return f }; if fonts.count > 12 { fonts = [:] }
+        let f = TerminalFont(family: p.fontFamily, size: p.fontSize, lineHeight: p.lineHeight, letterSpacing: p.letterSpacing, smooth: p.smooth); fonts[k] = f; if f.isStandIn, !still { fontAgain(k, p) }; return f
+    }
+    /// The font service did not answer in time, which happens on a busy Mac. The terminal is open already, and gets its own font as soon as there is one.
+    private func fontAgain(_ k: String, _ p: Profile) {
+        Task { for wait in [2, 5, 15, 60, 300] { try? await Task.sleep(for: .seconds(wait)); let f = await TerminalFont.away { TerminalFont(family: p.fontFamily, size: p.fontSize, lineHeight: p.lineHeight, letterSpacing: p.letterSpacing, smooth: p.smooth) }; if !f.isStandIn { fonts[k] = f; fontsFound += 1; return } } }
     }
     /// The profile that the Settings page shows.
     public var edited: Profile { get { settings.profile(editing) } set { if let i = settings.profiles.firstIndex(where: { $0.id == newValue.id }) { settings.profiles[i] = newValue } } }
@@ -100,7 +120,7 @@ import ScintoraRender
     // MARK: Start
 
     public func begin() {
-        guard !still else { return }; helper = .starting; let p = places, b = bundled
+        guard !still else { return }; helper = .starting; let p = places, b = bundled; lookForModels(); learnCommands()
         Task {
             do {
                 let (way, all) = try await Task.detached(priority: .userInitiated) { () -> (Bool, [SessionStatus]) in
@@ -132,7 +152,7 @@ import ScintoraRender
         guard book.group(of: id) != nil else { return }; let before = book.chosen
         if layout?.sessions.contains(id) != true { layout = before.flatMap { b in layout.flatMap { $0.sessions.contains(b) ? $0.replacing(b, with: id) : nil } } ?? .one(id) }
         book.chosen = id; page = .terminal; seen(id); if still { return }
-        connectShown(); if let v = terminals.object(forKey: id as NSString) { v.window?.makeFirstResponder(v) }
+        connectShown(); focusInput(id); learnCommands()
     }
     /// A click in a pane chooses its session.
     func focused(_ id: String) { if book.chosen != id, layout?.sessions.contains(id) == true { book.chosen = id }; seen(id) }
@@ -159,7 +179,7 @@ import ScintoraRender
             connecting.remove(key)
             guard let m else { again(id, view); return }
             guard book.group(of: id) != nil, !view || layout?.sessions.contains(id) == true else { m.close(); return }
-            if view { m.setLook(l); mirrors[id]?.close(); mirrors[id] = m; feeds[id] = m } else { watchers[id]?.close(); watchers[id] = m }
+            if view { m.setLook(l); mirrors[id]?.close(); mirrors[id] = m; feeds[id] = m; follow(id) } else { watchers[id]?.close(); watchers[id] = m }
             if !m.isAlive { hear(id, view, .closed) } // it closed before it was kept
         }
     }
@@ -171,13 +191,13 @@ import ScintoraRender
         tries[id] = n + 1; Task { try? await Task.sleep(for: .milliseconds(60 << n)); connect(id, view: view) }
     }
     private func forget(_ id: String) {
-        mirrors.removeValue(forKey: id)?.close(); feeds[id] = nil; watchers.removeValue(forKey: id)?.close(); layout = layout?.removing(id); let was = book.chosen == id; book.remove(id); status[id] = nil; rang.remove(id); news.remove(id); badge()
+        mirrors.removeValue(forKey: id)?.close(); feeds[id] = nil; watchers.removeValue(forKey: id)?.close(); layout = layout?.removing(id); let was = book.chosen == id; book.remove(id); status[id] = nil; prompts.removeValue(forKey: id)?.task?.cancel(); rang.remove(id); news.remove(id); badge()
         if was, let c = layout?.sessions.first ?? book.chosen { let now = page; choose(c); page = now }
     }
     private func hear(_ id: String, _ view: Bool, _ e: SessionMirror.Event) {
         switch e {
-        case .changed: if view { tries[id] = nil; terminals.object(forKey: id as NSString)?.refresh() }
-        case .status(let s): if !view, book.group(of: id) != nil, status[id] != s { tries[id] = nil; let on = isSeen(id); if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }; if on || looked[id] == nil { looked[id] = s.written }; status[id] = s }
+        case .changed: if view { tries[id] = nil; terminals.object(forKey: id as NSString)?.refresh(); follow(id) }
+        case .status(let s): if !view, book.group(of: id) != nil, status[id] != s { tries[id] = nil; let on = isSeen(id); if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }; if on || looked[id] == nil { looked[id] = s.written }; let was = status[id]; status[id] = s; follow(id); if was?.placed != s.placed || was?.folder != s.folder { prompts[id]?.again() } }
         case .bell: if !view { ring(id) }
         case .closed: if view, mirrors[id]?.isAlive == false { mirrors[id] = nil; feeds[id] = nil; again(id, true) } else if !view, watchers[id]?.isAlive == false { watchers[id] = nil; again(id, false) }
         }
@@ -241,12 +261,13 @@ import ScintoraRender
     // MARK: Commands
 
     public func can(_ c: AppCommand) -> Bool {
-        switch c { case .rename, .restart, .delete: chosen != nil; case .interrupt, .clear, .resetDisplay, .find: feed != nil; case .splitRight, .splitDown: page == .terminal && feed != nil; case .closePane, .nextPane, .previousPane: (layout?.sessions.count ?? 0) > 1; case .findNext, .findPrevious: finding; default: true }
+        switch c { case .rename, .restart, .delete: chosen != nil; case .interrupt, .clear, .resetDisplay, .find: feed != nil; case .ask: book.chosen.map { showsPrompt($0) && prompt(for: $0).isReady } ?? false; case .splitRight, .splitDown: page == .terminal && feed != nil; case .closePane, .nextPane, .previousPane: (layout?.sessions.count ?? 0) > 1; case .findNext, .findPrevious: finding; default: true }
     }
     public func run(_ c: AppCommand) {
         guard can(c) else { return }
         switch c {
         case .newSession: new(); case .newPrivate: new(isPrivate: true); case .newGroup: page = .terminal; newGroup(); case .rename: page = .terminal; renaming = book.chosen
+        case .ask: page = .terminal; if let c = book.chosen { focusInput(c); prompt(for: c).press(.ask) }
         case .interrupt: interrupt(); case .clear: clear(); case .resetDisplay: resetDisplay(); case .restart: book.chosen.map { propose(.restart($0)) }; case .delete: book.chosen.map { propose(.delete($0)) }
         case .find: page = .terminal; finding = true; case .findNext: findAgain(back: false); case .findPrevious: findAgain(back: true)
         case .splitRight: split(down: false); case .splitDown: split(down: true); case .closePane: closePane(); case .nextPane: stepPane(1); case .previousPane: stepPane(-1)
@@ -257,7 +278,7 @@ import ScintoraRender
     public var needle = ""
     public var found: (number: Int, of: Int)?
     public func findAgain(back: Bool) { found = feed?.use { $0.find(self.needle, back: back) } ?? nil; terminal?.refresh() }
-    public func endFind() { finding = false; found = nil; _ = feed?.use { $0.endFind() }; terminal?.refresh(); if let v = terminal { v.window?.makeFirstResponder(v) } }
+    public func endFind() { finding = false; found = nil; _ = feed?.use { $0.endFind() }; terminal?.refresh(); if let c = book.chosen { focusInput(c) } }
 }
 /// Hands events to the main thread. Many screen changes in a row become one.
 private final class News: @unchecked Sendable {

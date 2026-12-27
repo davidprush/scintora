@@ -1,5 +1,6 @@
 // One program on a pseudo-terminal of its own.
 import Foundation
+import CScintoraPTY
 import ScintoraCore
 
 final class PTY: @unchecked Sendable {
@@ -15,15 +16,10 @@ final class PTY: @unchecked Sendable {
         guard openpty(&m, &s, &name, nil, &ws) == 0 else { throw HolderError("A terminal could not be opened: \(String(cString: strerror(errno)))") }
         var t = termios(); if tcgetattr(s, &t) == 0 { t.c_iflag |= tcflag_t(IUTF8); tcsetattr(s, TCSANOW, &t) }
         _ = fcntl(m, F_SETFD, FD_CLOEXEC); _ = fcntl(m, F_SETFL, fcntl(m, F_GETFL) | O_NONBLOCK)
-        var fa: posix_spawn_file_actions_t?, at: posix_spawnattr_t?; posix_spawn_file_actions_init(&fa); posix_spawnattr_init(&at)
-        defer { posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at); close(s) }
-        // The new process leads a session, so the first terminal it opens becomes its controlling one. That is what makes ⌃C and job control work.
-        posix_spawn_file_actions_addopen(&fa, 0, name, O_RDWR, 0); posix_spawn_file_actions_adddup2(&fa, 0, 1); posix_spawn_file_actions_adddup2(&fa, 0, 2)
-        var isFolder: ObjCBool = false; posix_spawn_file_actions_addchdir_np(&fa, FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) && isFolder.boolValue ? folder : NSHomeDirectory())
-        var none = sigset_t(), all = sigset_t(); sigemptyset(&none); sigfillset(&all); posix_spawnattr_setsigmask(&at, &none); posix_spawnattr_setsigdefault(&at, &all)
-        posix_spawnattr_setflags(&at, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        defer { close(s) }; var isFolder: ObjCBool = false; let at = FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) && isFolder.boolValue ? folder : NSHomeDirectory()
         let a = arguments.map { strdup($0) } + [nil], e = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]; defer { a.forEach { free($0) }; e.forEach { free($0) } }
-        var child: pid_t = 0; let r = posix_spawn(&child, path, &fa, &at, a, e)
+        // The program gets this terminal as its controlling one. That is what makes ⌃C and job control work.
+        var child: pid_t = 0; let r = scintora_start(name, path, a, e, at, NSHomeDirectory(), &child)
         guard r == 0 else { close(m); throw HolderError("\((path as NSString).lastPathComponent) could not start: \(String(cString: strerror(r)))") }
         pid = child; master = m; self.queue = queue; onOutput = give; onEnd = ended
         input = DispatchSource.makeReadSource(fileDescriptor: m, queue: queue); output = DispatchSource.makeWriteSource(fileDescriptor: m, queue: queue); watch = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: queue)

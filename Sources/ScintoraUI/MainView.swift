@@ -52,7 +52,7 @@ public struct MainView: View {
         func item(_ a: String, _ b: String) -> some View { HStack(spacing: 5) { Text(a).font(t.label(10, .bold)).foregroundStyle(Color(hex: t.text2)); Text(b).font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)) }.lineLimit(1).accessibilityElement(children: .combine) }
         return HStack(spacing: 18) {
             item("SESSIONS", "\(model.running) running"); item("HELPER", { switch model.helper { case .starting: "starting"; case .loginItem: "login item"; case .direct: "until restart"; case .failed: "stopped" } }())
-            item("PROFILE", p.name); item("FONT", "\(f.name) \(f.size.formatted()) pt"); Spacer(); item("THEME", model.settings.general.theme == .system ? "System · macOS \(model.macIsDark ? "dark" : "light")" : model.theme.name)
+            item("PROFILE", p.name); item("FONT", "\(f.name) \(f.size.formatted()) pt"); item("MODEL", model.modelWords); Spacer(); item("THEME", model.settings.general.theme == .system ? "System · macOS \(model.macIsDark ? "dark" : "light")" : model.theme.name)
         }.padding(.horizontal, 14).frame(height: 29).background(Backing(.bar)).overlay(alignment: .top) { t.line.frame(height: t.hair) }
     }
 }

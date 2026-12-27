@@ -16,7 +16,7 @@ struct Place: Identifiable { let words: String, also: String, section: SettingsS
         Place("Background opacity and blur", .profiles, .window, "transparent translucent image picture"), Place("Padding", .profiles, .window, "margin"), Place("Columns and rows", .profiles, .window, "size"), Place("Titles", .profiles, .tab, "tab name path folder activity"), Place("Startup command", .profiles, .shell), Place("Starting folder", .profiles, .shell, "working directory home"), Place("Environment", .profiles, .shell, "variables env"), Place("When the shell exits", .profiles, .shell, "close"), Place("Ask before ending", .profiles, .shell, "confirm"),
         Place("Option as Meta", .profiles, .keyboard, "alt esc"), Place("Keys that send text", .profiles, .keyboard, "escape map function"), Place("Copy on select", .profiles, .keyboard, "mouse clipboard"), Place("Mouse reporting", .profiles, .keyboard, "programs vim tmux"), Place("TERM type", .profiles, .advanced, "terminfo xterm"), Place("Delete sends Control-H", .profiles, .advanced), Place("Language variables", .profiles, .advanced, "locale lang"),
         Place("Dim other panes", .window, nil, "split"), Place("⌘1–9", .window, nil, "number"), Place("Login shell", .shell, nil, "zsh bash fish"), Place("Shortcuts", .keyboard, nil, "keys clear reset restart new session split tabs copy paste find"), Place("Bell", .bell, nil, "sound flash badge bounce alert"),
-        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio"), Place("Links between Macs", .macs, nil, "thunderbolt ethernet wi-fi"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Remove Scintora", .advanced, nil, "uninstall")]
+        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio llama.cpp jan apple local runner discover address port key"), Place("Ask in plain English", .ai, nil, "prompt question english # command i trigger"), Place("Prompt bar", .ai, nil, "editor input suggestions autocomplete completion"), Place("Risky commands", .ai, nil, "guard sudo rm erase command return safety strict"), Place("Links between Macs", .macs, nil, "thunderbolt ethernet wi-fi"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Remove Scintora", .advanced, nil, "uninstall")]
     static func find(_ s: String) -> [Place] { let w = s.lowercased().split(separator: " "); return all.filter { p in let t = (p.words + " " + p.also + " " + p.section.rawValue).lowercased(); return w.allSatisfy { t.contains($0) } } }
 }
 struct SettingsSide: View {
@@ -40,7 +40,7 @@ struct SettingsStrip: View {
         let t = model.theme, p = model.edited, s = model.section
         HStack(spacing: 7) {
             Chip(s.rawValue.uppercased(), t.accent)
-            if s == .ai || s == .macs { Chip("USED BY A LATER VERSION", t.warn) }
+            if s == .macs { Chip("USED BY A LATER VERSION", t.warn) }
             if s.usesProfile { Chip("PROFILE · " + p.name.uppercased(), t.good); if model.settings.defaultProfile == p.id { Chip("DEFAULT", t.cyan) } }
             Spacer(minLength: 8)
             if s == .profiles {
@@ -62,7 +62,7 @@ struct SettingsPage: View {
     var body: some View {
         if model.section == .profiles { profiles } else {
             ScrollView { VStack(spacing: 12) { switch model.section {
-                case .general: general; case .window: window; case .shell: shell; case .keyboard: keyboard; case .bell: bell; case .restore: restore; case .ai: ai; case .macs: macs; case .privacy: privacy; default: advanced } }.frame(maxWidth: 900).frame(maxWidth: .infinity) }.scrollIndicators(.automatic)
+                case .general: general; case .window: window; case .shell: shell; case .keyboard: keyboard; case .bell: bell; case .restore: restore; case .ai: ModelsPage(model: model); case .macs: macs; case .privacy: privacy; default: advanced } }.frame(maxWidth: 900).frame(maxWidth: .infinity) }.scrollIndicators(.automatic)
         }
     }
 
@@ -105,7 +105,7 @@ struct SettingsPage: View {
                 Segments(ProfileTab.allCases.map { ($0, $0.rawValue) }, $model.profileTab)
                 ScrollView { VStack(spacing: 12) { switch model.profileTab { case .text: text; case .window: look; case .tab: titles; case .shell: profileShell; case .keyboard: profileKeys; case .advanced: profileAdvanced } } }.scrollIndicators(.automatic)
             }
-        }.task { if !model.still { families = await Task.detached { TerminalFont.evenFamilies() }.value } }
+        }.task { if !model.still { families = await TerminalFont.away { TerminalFont.evenFamilies() } } }
     }
     @ViewBuilder private var text: some View {
         let p = model.edited, th = p.theme(model.settings.general.theme, macIsDark: model.macIsDark), c = th.terminal
@@ -254,10 +254,6 @@ struct SettingsPage: View {
 
     // MARK: Later versions
 
-    @ViewBuilder private var ai: some View {
-        Panel("Models on this Mac", "a later version") { Words("Scintora will find models that MLX, Ollama, LM Studio, llama.cpp, Jan or Apple run on your Mac. This version neither looks for them nor starts one. What you choose here is kept for then."); Switch("No models on this Mac", "", $model.settings.ai.noModelsHere) }
-        Panel("Plain English", "a later version") { Switch("Spot plain English as I type", "", $model.settings.ai.spotsPlainEnglish); Switch("Share the last command's result with the model", "", $model.settings.ai.sharesOutput); Pick("Unload a model when idle for", "", [1, 5, 15, 60].map { ($0, "\($0) min") }, $model.settings.ai.idleMinutes) }
-    }
     @ViewBuilder private var macs: some View {
         Panel("Links between Macs", "a later version") {
             Words("This version talks to no other Mac. What you choose here is kept for then.")
@@ -274,7 +270,7 @@ struct SettingsPage: View {
             Switch("Save the text of sessions", "For after the Mac restarts. It may hold whatever was on the screen.", $model.settings.recovery.saves); Row("Private sessions", "Their text is never saved, and they don't come back after the Mac restarts.") { Button("New Private Session") { model.new(isPrivate: true) }.buttonStyle(Push()) }
             Row("Where", "Only your account can read it.") { Text("Library → Application Support → Scintora") }
         }
-        Panel("Network") { Words("This version opens no network connection. The helper and the app talk through a private socket that only your account can use.") }
+        Panel("Network") { Words("Scintora speaks to the model programs on this Mac, and to another address only if you typed it in under AI & Models. It sends no usage figures and looks for no updates. The helper and the app talk through a private socket that only your account can use.") }
     }
     @ViewBuilder private var advanced: some View { Panel("Terminal") { Row("Terminal type and input", "They belong to a profile.") { Button("Open Profiles → Advanced") { model.section = .profiles; model.profileTab = .advanced }.buttonStyle(Push()) } }; Panel("Scintora") { Row("Version") { Text(ScintoraVersion.number) }; uninstall } }
 

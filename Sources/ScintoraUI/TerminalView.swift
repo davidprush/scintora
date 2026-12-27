@@ -22,6 +22,8 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     /// The profile of this session: what keys, the mouse and pasting do.
     public var choices = Profile() { didSet { if choices.blinkText != oldValue.blinkText { style.blinkingShown = true; follow(frameNow.cursor) } } }
     public var onFocus: (() -> Void)?
+    /// Typing and pasting that belong to the line in the prompt bar go there. False keeps them here.
+    var redirect: ((NSEvent) -> Bool)?, takesPaste: ((String) -> Bool)?
     private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, wheel = 0.0, pressed = MouseMove.Button.none, blink: Timer?, phase = true, steady = true, textBlinks = false
 
     public override init(font: TerminalFont, colors: TerminalColors, still: Bool = false, scale: CGFloat = 2) throws {
@@ -68,7 +70,7 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
         return Shortcut(Shortcut.named.first { $0.code == e.keyCode }?.name ?? (e.characters(byApplyingModifiers: []) ?? "").lowercased(), m)
     }
     public override func keyDown(with e: NSEvent) {
-        if marked.isEmpty, let r = choices.keys.first(where: { !$0.key.isEmpty && $0.key == Self.shortcut(e) }) { raw(r.bytes); return }
+        if marked.isEmpty, rule(e) || redirect?(e) == true { return }
         if marked.isEmpty, e.keyCode == 51, choices.deleteSendsControlH, e.modifierFlags.intersection([.command, .option, .control]).isEmpty { raw(Data([8])); return }
         if marked.isEmpty, choices.optionIsMeta, e.modifierFlags.contains(.option), !e.modifierFlags.contains(.command) {
             let plain = e.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0, t = e.characters(byApplyingModifiers: e.modifierFlags.intersection(.shift)) ?? ""
@@ -80,6 +82,9 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
         let plain = e.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0
         put(KeyPress(e.isARepeat ? .again : .press, keyCode: e.keyCode, mods: Self.mods(e.modifierFlags), text: Self.words(t.isEmpty ? e.characters : t), plain: plain < 0xf700 ? plain : 0))
     }
+    /// Keys to which the profile gave a text of its own.
+    func rule(_ e: NSEvent) -> Bool { guard let r = choices.keys.first(where: { !$0.key.isEmpty && $0.key == Self.shortcut(e) }) else { return false }; raw(r.bytes); return true }
+    func turn(_ t: PageTurn) { let n = max(1, frameNow.rows - 1); feed?.use { switch t { case .up: $0.scroll(.by(-n)); case .down: $0.scroll(.by(n)); case .top: $0.scroll(.top); case .bottom: $0.scroll(.bottom) } }; refresh() }
     public override func keyUp(with e: NSEvent) { let plain = e.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0; if let d = feed?.use({ $0.encode(KeyPress(.release, keyCode: e.keyCode, mods: Self.mods(e.modifierFlags), plain: plain < 0xf700 ? plain : 0)) }) { feed?.send(d) } }
     private func put(_ k: KeyPress) {
         guard let d = feed?.use({ e -> Data in let d = e.encode(k); if !d.isEmpty { e.clearSelection(); if choices.scrollOnInput { e.scroll(.bottom) } }; return d }), !d.isEmpty else { return }
@@ -155,7 +160,7 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
 
     @objc public func copy(_ s: Any?) { guard let t = feed?.use({ $0.selectedText() }), let t, !t.isEmpty else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t, forType: .string) }
     @objc public func paste(_ s: Any?) {
-        guard let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }
+        guard let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }; if takesPaste?(t) == true { return }
         // Without bracketed paste every line break is a Return, so the person decides first.
         if choices.checkPaste, t.contains(where: \.isNewline), !choices.bracketedPaste || feed?.use({ $0.mode(.bracketedPaste) }) == false, let w = window {
             let a = NSAlert(); a.messageText = "Paste \(t.split(whereSeparator: \.isNewline).count) lines?"; a.informativeText = "This program treats each line break as Return, so every line may run at once."; a.addButton(withTitle: "Paste"); a.addButton(withTitle: "Cancel")
@@ -190,11 +195,11 @@ struct TerminalSurface: NSViewRepresentable {
     }
     func updateNSView(_ n: NSView, context: Context) {
         guard let v = n as? TerminalView else { return }; let new = v.feed !== model.feeds[id], p = model.profile(of: id), f = model.font(of: p), c = model.colors(of: p), m = model, me = id
-        model.terminals.setObject(v, forKey: id as NSString); v.onFocus = { m.focused(me) }; v.choices = p
+        model.terminals.setObject(v, forKey: id as NSString); v.onFocus = { m.focused(me) }; v.choices = p; v.redirect = { [weak m] e in m?.redirect(e, me) ?? false }; v.takesPaste = { [weak m] t in m?.paste(t, me) ?? false }
         if !v.renderer.font.matches(f) { v.use(font: f) }
         var s = v.style; s.ligatures = p.ligatures; s.boldFont = p.boldFont; s.padding = p.padding; s.contrast = p.contrast; s.opacity = model.inFront ? p.opacity : min(p.opacity, p.inactiveOpacity); if !p.image.isEmpty { s.opacity = min(s.opacity, 0.85) }; if v.style != s { v.style = s }
         if v.frameNow.colors != c { v.frameNow.colors = c; v.refresh() }
         v.feed = model.feeds[id]
-        if new, !model.still || model.live, model.book.chosen == id { Task { v.window?.makeFirstResponder(v) } }
+        if new, !model.still || model.live, model.book.chosen == id { Task { m.focusInput(me) } }
     }
 }

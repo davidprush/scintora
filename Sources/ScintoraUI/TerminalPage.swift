@@ -67,12 +67,12 @@ struct SessionCard: View {
     @Environment(\.look) private var t
     @Environment(\.awake) private var awake
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: t.corner), s = model.status[id], p = model.profile(of: id), back = Color(hex: model.colors(of: p).back), many = (model.layout?.sessions.count ?? 1) > 1, on = model.book.chosen == id, solid = model.inFront ? p.opacity : min(p.opacity, p.inactiveOpacity), through = solid < 1 || !p.image.isEmpty
+        let shape = RoundedRectangle(cornerRadius: t.corner), s = model.status[id], p = model.profile(of: id), back = Color(hex: model.colors(of: p).back), many = (model.layout?.sessions.count ?? 1) > 1, on = model.book.chosen == id, solid = model.inFront ? p.opacity : min(p.opacity, p.inactiveOpacity), through = solid < 1 || !p.image.isEmpty, bar = model.showsPrompt(id), low = 27 + (bar ? PromptBar.height : 0)
         VStack(spacing: 0) {
             if many { HStack(spacing: 7) { Circle().fill(Color(hex: on ? t.accent : t.muted)).frame(width: 6, height: 6); Text(model.title(p.titleParts, id)).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(hex: on ? t.text : t.text2)).lineLimit(1); Spacer(minLength: 4); Text(s?.program ?? "").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)); Button { model.choose(id); model.closePane() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(Color(hex: t.muted)).help("Close this pane. The session goes on.").accessibilityLabel("Close pane") }.padding(.horizontal, 11).frame(height: 27).contentShape(Rectangle()).onTapGesture { model.choose(id) }; t.line.frame(height: t.hair) }
             if let c = s?.placed { placed(c); t.line.frame(height: t.hair) }
             if on, model.finding { FindBar(model: model); t.line.frame(height: t.hair) }
-            ZStack { TerminalSurface(model: model, id: id); if let s, s.state == .gone { Notice("“\(s.info.name)” is not running", "It can start again in the same folder.", "Start Again") { model.reopen(id) } } }.opacity(many && !on && model.settings.general.dimPanes ? 0.62 : 1)
+            ZStack(alignment: .bottom) { VStack(spacing: 0) { ZStack { TerminalSurface(model: model, id: id); if let s, s.state == .gone { Notice("“\(s.info.name)” is not running", "It can start again in the same folder.", "Start Again") { model.reopen(id) } } }; if bar { Color.clear.frame(height: PromptBar.height) } }; if bar { PromptBar(model: model, id: id, p: model.prompt(for: id)) } }.opacity(many && !on && model.settings.general.dimPanes ? 0.62 : 1)
             if case .ended(let c) = s?.state { HStack(spacing: 9) { Text(c == 0 ? "The program has ended." : "The program has ended with status \(c)."); Spacer(); Button("Start Again") { model.answer(.restart(id)) }.buttonStyle(Push()) }.font(.system(size: 12)).foregroundStyle(Color(hex: t.text2)).padding(.horizontal, 12).frame(height: 38) }
             t.line.frame(height: t.hair)
             HStack { Text(s.map { "PTY: \(words($0)) · UTF-8 · \($0.size.columns) × \($0.size.rows)" } ?? "No session").lineLimit(1); Spacer(); if !many { Text(AppCommand.hints(model.settings)).lineLimit(1) } }
@@ -81,18 +81,18 @@ struct SessionCard: View {
             if through { if p.blur || !p.image.isEmpty { Glass(material: .underWindowBackground, dark: t.dark, awake: awake) } else { Color(hex: t.window) } }
             if !p.image.isEmpty, let i = NSImage(contentsOfFile: p.image) { GeometryReader { g in Image(nsImage: i).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() } }
             // The terminal draws its own background, so only the bars around it are coloured here.
-            VStack(spacing: 0) { back.opacity(through ? solid : 1).frame(height: many ? 27 : 0); if through { Color.clear } else { back }; back.opacity(through ? solid : 1).frame(height: 27) }
+            VStack(spacing: 0) { back.opacity(through ? solid : 1).frame(height: many ? 27 : 0); if through { Color.clear } else { back }; back.opacity(through ? solid : 1).frame(height: low) }
         } }.clipShape(shape).overlay(shape.strokeBorder(many && on ? Color(hex: t.accent).opacity(t.native ? 0.55 : 1) : t.line, lineWidth: many && on ? 1 : t.hair)).overlay { if !t.native { Corners().fill(Color(hex: t.accent)).allowsHitTesting(false) } }.accessibilityElement(children: .contain)
     }
     private func words(_ s: SessionStatus) -> String { !s.info.command.isEmpty ? s.info.command.joined(separator: " ") : s.info.start.flatMap { $0.line.isEmpty ? nil : $0.line } ?? "login shell" }
     private func placed(_ c: String) -> some View {
         HStack(spacing: 9) {
-            (Text("From before the restart: ") + Text(c).font(.system(size: 12, design: .monospaced)).fontWeight(.semibold) + Text(" — review it and press Return to run")).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.text)).lineLimit(1).truncationMode(.middle); Spacer(minLength: 8)
-            Button("Run") { model.feeds[id]?.send(Data([13])) }.help("Run the command now"); Button("Clear Prompt") { model.feeds[id]?.send(Data([21])) }.help("Take the command off the prompt. Nothing is run.")
+            (Text("From before the restart: ") + Text(c).font(.system(size: 12, design: .monospaced)).fontWeight(.semibold) + Text(" — nothing runs until you press Return")).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.text)).lineLimit(1).truncationMode(.middle); Spacer(minLength: 8)
+            if model.showsPrompt(id) { Button("Edit") { model.takeOver(id) }.help("Take the command into the prompt bar to change it") }; Button("Run") { model.runPlaced(id) }.help("Run the command now"); Button("Clear Prompt") { model.feeds[id]?.send(Data([21])) }.help("Take the command off the prompt. Nothing is run.")
         }.buttonStyle(Push()).padding(.leading, 12).padding(.trailing, 7).frame(height: 38).background(Color(hex: t.accent).opacity(t.dark ? 0.15 : 0.09)).accessibilityElement(children: .contain)
     }
 }
-extension AppCommand { @MainActor static func hints(_ s: ScintoraSettings) -> String { ([AppCommand.newSession, .clear, .find].compactMap { c in let k = s.shortcut(c); return k.isEmpty ? nil : k.sign + " " + (c == .newSession ? "New" : c == .find ? "Find" : "Clear") } + (s.general.numberKeys ? ["⌘1–9 Go to"] : [])).joined(separator: " · ") } }
+extension AppCommand { @MainActor static func hints(_ s: ScintoraSettings) -> String { ((s.ai.promptBar ? ["↩ Run"] : []) + [AppCommand.ask, .clear, .find].filter { $0 != .ask || s.ai.promptBar }.compactMap { c in let k = s.shortcut(c); return k.isEmpty ? nil : k.sign + " " + (c == .ask ? "Ask" : c == .find ? "Find" : "Clear") } + (s.general.numberKeys ? ["⌘1–9 Go to"] : [])).joined(separator: " · ") } }
 struct FindBar: View {
     @Bindable var model: AppModel
     @Environment(\.look) private var t
@@ -122,8 +122,8 @@ struct Sidebar: View {
                 Menu { if let c = model.book.chosen, let g = model.book.group(of: c) { actions(c, g) } } label: { Image(systemName: "ellipsis") }.menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(model.chosen == nil).help("Rename, move, restart or delete the chosen session").accessibilityLabel("Chosen session")
             }.buttonStyle(Push()).padding(.vertical, 10).disabled(off)
             VStack(alignment: .leading, spacing: 6) {
-                Text("SESSIONS STAY ON").font(t.label(10)).foregroundStyle(Color(hex: t.text2))
-                Text("Quitting or updating Scintora ends nothing. After a Mac restart, sessions come back with their text.").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true)
+                Text("REVIEW & SAFETY").font(t.label(10)).foregroundStyle(Color(hex: t.text2))
+                Text("What a model writes is put in the prompt bar. Nothing runs until you press Return. Sessions stay on when Scintora quits.").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 5) { Chip("local PTY", t.good); Chip(model.settings.recovery.saves ? "text saved" : "text not saved", t.accent) }
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(t.native ? AnyShapeStyle(t.track) : AnyShapeStyle(Color(hex: t.card)), in: RoundedRectangle(cornerRadius: t.control)).overlay(RoundedRectangle(cornerRadius: t.control).strokeBorder(t.line, lineWidth: t.hair))
         }

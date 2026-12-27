@@ -49,7 +49,7 @@ extension SessionMirror { fileprivate var all: String { use { $0.text(scrollback
         _ = try d.ask(.init(.remove, id: s.id)); try until("holder gone") { !alive(s.holderPID) }; #expect(try d.ask(.init(.list)).sessions.isEmpty); #expect(!FileManager.default.fileExists(atPath: d.places.socket(s.id).path))
     }
     @Test func clearAndResetDisplayEndNothing() throws {
-        let d = try Desk(); defer { d.finish() }; let s = try d.open("clear", ["/bin/cat"]), m = try d.mirror(s.id); m.type("words\n"); try until("text") { m.all.contains("words") }; m.clear(); try until("clear") { !m.all.contains("words") }; m.resetDisplay(); m.type("later\n"); try until("later") { m.all.contains("later") }; #expect(m.status?.childPID == s.childPID)
+        let d = try Desk(); defer { d.finish() }; let s = try d.open("clear", ["/bin/cat"]), m = try d.mirror(s.id); m.type("words\n"); try until("typed and answered") { m.all.components(separatedBy: "words").count == 3 }; m.clear(); try until("clear") { !m.all.contains("words") }; m.resetDisplay(); m.type("later\n"); try until("later") { m.all.contains("later") }; #expect(m.status?.childPID == s.childPID)
     }
     @Test func aFloodNeitherBlocksNorLosesTheEnd() throws {
         let d = try Desk(); defer { d.finish() }; let s = try d.open("flood", ["/bin/sh"]), slow = try d.mirror(s.id), m = try d.mirror(s.id); let gate = DispatchSemaphore(value: 0); Thread { slow.use { _ in gate.wait() } }.start()
@@ -81,6 +81,18 @@ extension SessionMirror { fileprivate var all: String { use { $0.text(scrollback
         let m = try all.map { try d.mirror($0.id) }; for (i, s) in all.enumerated() { #expect(m[i].all.contains("mark-1-\(s.info.name)")); #expect(m[i].status?.info.name == s.info.name); #expect(m[i].status?.holderPID != s.holderPID); #expect(m[i].use { $0.columns } == 100) }
         try until("top again", 20) { m[1].status?.program == "top" }; #expect(m[1].use { $0.text(scrollback: false).contains("Processes:") } ?? false || m[1].status?.program == "top"); try until("waiting command", 20) { m[2].status?.placed == "sleep 987 | cat" }; usleep(500_000); #expect(m[2].status?.program == "bash"); #expect(m[2].all.contains("sleep 987 | cat"))
         m[0].type("pwd\n"); try until("folder") { m[0].all.contains("\n/usr/lib\n") }; m[2].type("\r"); try until("run when asked") { m[2].status?.program == "sleep" }; try until("no longer waiting") { m[2].status?.placed == nil }
+    }
+    @Test func whatWasWrittenJustBeforeARestartIsKept() throws {
+        let d = try Desk(); defer { d.finish() }; let s = try d.ask(.init(.open, session: plain("last"))).sessions[0], m = try d.mirror(s.id); m.type("echo early-$((1+1))\n"); try until("saved", 25) { FileManager.default.fileExists(atPath: d.places.screen(s.id).path) && Kept.read(s.id, d.places) != nil }; sleep(1)
+        m.type("echo late-$((40+2))\n"); try until("text") { m.all.contains("late-42") }; try reboot(d, [s], gently: true); let n = try d.mirror(s.id); #expect(n.all.contains("early-2")); #expect(n.all.contains("late-42"), "The helper has to write its text when macOS tells it to end")
+    }
+    @Test func itSaysWhenTheShellWaits() throws {
+        let d = try Desk(); defer { d.finish() }; let s = try d.ask(.init(.open, session: plain("wait"))).sessions[0], m = try d.mirror(s.id); try until("shell waits") { m.status?.atPrompt == true }; m.type("sleep 100\n"); try until("program in front") { m.status?.atPrompt == false }; m.type("\u{3}"); try until("shell again") { m.status?.atPrompt == true }
+    }
+    /// zsh takes no terminal by itself, unlike bash. Without one there is no ⌃C and no job control.
+    @Test(arguments: ["/bin/zsh", "/bin/bash", "/bin/sh"]) func everyShellOwnsItsTerminal(shell: String) throws {
+        let d = try Desk(); defer { d.finish() }; var i = plain("tty"); i.start?.shell = shell; i.start?.environment = [EnvPair(name: "ZDOTDIR", value: "/var/empty")]; let s = try d.ask(.init(.open, session: i)).sessions[0], m = try d.mirror(s.id); try until("shell waits") { m.status?.atPrompt == true }
+        m.type("ps -o tty= -p $$; sleep 100; echo after-$((1+1))\n"); try until("program in front") { m.status?.program == "sleep" }; #expect(m.status?.atPrompt == false); #expect(m.all.contains("ttys")); m.type("\u{3}"); try until("⌃C reaches the program") { m.status?.atPrompt == true }; m.type("sleep 50\n"); try until("sleep") { m.status?.program == "sleep" }; m.type("\u{1a}"); try until("⌃Z stops it") { m.status?.atPrompt == true }; m.type("jobs\n"); try until("job control") { m.all.lowercased().contains("stopped") || m.all.lowercased().contains("suspended") }
     }
     static let btop: String? = ["/opt/homebrew/bin/btop", "/usr/local/bin/btop"].first { FileManager.default.isExecutableFile(atPath: $0) }
     @Test(.enabled(if: btop != nil)) func btopFillsTheGridAndComesBack() throws {

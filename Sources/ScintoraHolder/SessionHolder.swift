@@ -88,6 +88,8 @@ public final class SessionHolder: @unchecked Sendable {
         savedAt = .now
     }
     /// The Mac is shutting down or the account is logging out. What was in front before that began is what comes back.
+    /// macOS sends SIGTERM before it restarts. This has to be here and not in the program's main file: what is written there belongs to the main thread, and Swift ends a program that runs it on another.
+    public func savesWhenTheMacGoesDown() -> any DispatchSourceSignal { signal(SIGTERM, SIG_IGN); let s = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated)); s.setEventHandler { [self] in goDown(); exit(0) }; s.resume(); return s }
     public func goDown() { queue.sync { if !leaving, typing == nil || savedTo != .max { save(kept) } } }
 
     // MARK: The program
@@ -100,10 +102,11 @@ public final class SessionHolder: @unchecked Sendable {
         tell(force: true)
     }
     private func take(_ d: Data) {
-        spoke = .now; engine.write(d); let at = Data(number: written); written += UInt64(d.count)
+        let was = engine.mode(.bracketedPaste); spoke = .now; engine.write(d); let at = Data(number: written); written += UInt64(d.count)
         for g in guests where g.hello?.view == true && !g.stale {
             if g.wire.pending > Self.tooMuch { g.wire.forget(); g.stale = true } else { g.wire.send(.output, at, d) }
         }
+        if engine.mode(.bracketedPaste) != was { tell() } // the shell's prompt came or went, which the prompt bar wants to know at once
     }
     private func ended(_ code: Int32) {
         pty = nil; state = .ended(code); typing = nil; placed = nil
@@ -161,7 +164,7 @@ public final class SessionHolder: @unchecked Sendable {
     }
     private func status() -> SessionStatus {
         var s = SessionStatus(info: info, state: state); s.holderPID = getpid(); s.childPID = pty?.pid ?? 0
-        if let p = pty { let f = p.front; s.program = PTY.name(of: f > 0 ? f : p.pid); if s.program.isEmpty { s.program = PTY.name(of: p.pid) }; s.folder = PTY.folder(of: p.pid) }
+        if let p = pty { let f = p.front; s.atPrompt = f == p.pid; s.program = PTY.name(of: f > 0 ? f : p.pid); if s.program.isEmpty { s.program = PTY.name(of: p.pid) }; s.folder = PTY.folder(of: p.pid) }
         s.title = engine.title; s.size = size; s.written = written; s.restarts = restarts; s.helper = helper
         s.viewers = guests.compactMap { g in g.hello.map { Viewer(app: $0.app, pid: $0.pid, view: $0.view) } }; s.restored = restored; s.placed = placed; return s
     }

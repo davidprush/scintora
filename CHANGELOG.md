@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+A prompt bar, suggestions and local models. Not a public release.
+
+- A prompt bar in every terminal with full editing, several lines, undo and the lines you used before. Programs that use the whole screen get all of it.
+- Suggestions at the cursor for programs, aliases, options, files, folders, hosts, branches and earlier lines.
+- Plain English is spotted as you type. A model on your Mac writes the command into the bar, and nothing runs until you press Return.
+- Finds MLX, mlx_lm.server, Ollama, LM Studio, llama.cpp, Jan and Apple's on-device model without loading any of them.
+- Risky commands need ⌘Return, and the bar says why.
+- Fixed: ⌃C and job control did not work in zsh sessions.
+- Fixed: the helper crashed when the Mac shut down, so the newest text of a session was not saved.
+
 ## 0.2.0
 
 Settings, and sessions that come back after the Mac restarts. Not a public release.

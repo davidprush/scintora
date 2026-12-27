@@ -17,10 +17,14 @@ let package = Package(
         .target(name: "ScintoraEngine", dependencies: ["ScintoraCore", "GhosttyVt"]),
         // Glyph atlas and the instanced Metal cell renderer. Knows nothing of shells or network.
         .target(name: "ScintoraRender", dependencies: ["ScintoraCore"]),
+        // Starts a program that owns its terminal. Swift has no call for that.
+        .target(name: "CScintoraPTY"),
         // Pseudo-terminals, the per-session holder, its protocol and the login item. No SwiftUI and no AI.
-        .target(name: "ScintoraHolder", dependencies: ["ScintoraCore", "ScintoraEngine"]),
+        .target(name: "ScintoraHolder", dependencies: ["ScintoraCore", "ScintoraEngine", "CScintoraPTY"]),
+        // Finds local models and talks to them, tells English from commands, completes, and says what is risky. No windows, no Metal, no pseudo-terminals.
+        .target(name: "ScintoraAI"),
         // The window, themes and the AppKit terminal view.
-        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraEngine", "ScintoraRender", "ScintoraHolder"]),
+        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraAI", "ScintoraEngine", "ScintoraRender", "ScintoraHolder"]),
         .executableTarget(name: "ScintoraApp", dependencies: ["ScintoraUI"]),
         .executableTarget(name: "scintora-holder", dependencies: ["ScintoraCore", "ScintoraHolder"]),
         // Drives the update gate from scripts. It is never put in the app.
@@ -31,7 +35,8 @@ let package = Package(
         .testTarget(name: "ScintoraEngineTests", dependencies: ["ScintoraEngine"]),
         .testTarget(name: "ScintoraRenderTests", dependencies: ["ScintoraRender", "ScintoraEngine"]),
         .testTarget(name: "ScintoraHolderTests", dependencies: ["ScintoraHolder", "scintora-holder"]),
-        .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraEngine"]),
+        .testTarget(name: "ScintoraAITests", dependencies: ["ScintoraAI"]),
+        .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraAI", "ScintoraEngine", "scintora-holder"]),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -98,7 +98,14 @@ public struct RecoverySettings: Codable, Equatable, Sendable {
     }
 }
 /// Kept from now on so that later versions can add to them without changing anyone's file.
-public struct AISettings: Codable, Equatable, Sendable { public var noModelsHere = false, model = "", spotsPlainEnglish = true, sharesOutput = false, idleMinutes = 5; public init() {} }
+public struct AISettings: Codable, Equatable, Sendable {
+    /// The model is written as "ollama|name". Empty means that none was chosen, and then nothing is asked.
+    public var noModelsHere = false, model = "", spotsPlainEnglish = true, sharesOutput = false, idleMinutes = 5
+    public var promptBar = true, suggests = true, guards = true, strict = false
+    /// Addresses other than the usual ones, by runner, and folders with models. keyed says which runners have a key in the keychain; the keys themselves are never in here.
+    public var addresses: [String: String] = [:], folders: [String] = [], keyed: [String] = []
+    public init() {}
+}
 public struct NetworkSettings: Codable, Equatable, Sendable { public var links = ["thunderbolt", "ethernet", "wifi"], reconnects = true, staysAwake = false, asksFirst = true; public init() {} }
 
 public struct ScintoraSettings: Codable, Equatable, Sendable {

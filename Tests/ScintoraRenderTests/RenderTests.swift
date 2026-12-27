@@ -13,7 +13,8 @@ private struct Stage { let e: GhosttyEngine, r: CellRenderer; var f: ScreenFrame
     mutating func picture() -> Pixels { e.update(&f); return Pixels(r.image(&f, size: CGSize(width: r.cell.width * CGFloat(f.columns), height: r.cell.height * CGFloat(f.rows)), style)!) }
     var cw: Int { Int(r.cell.width * r.scale) }; var ch: Int { Int(r.cell.height * r.scale) }
 }
-@Suite struct RenderTests {
+/// One at a time: side by side they took every shared thread while Core Text waited for the Mac's font service, and stood still.
+@Suite(.serialized) struct RenderTests {
     @Test func exactColoursInEveryTheme() throws {
         for t in Theme.all {
             var s = try Stage("\u{1b}[?25l\u{1b}[41m \u{1b}[48;2;18;52;86m \u{1b}[0m█\u{1b}[34m█", theme: t); let p = s.picture(), y = s.ch / 2, x = s.cw / 2
@@ -50,7 +51,8 @@ private struct Stage { let e: GhosttyEngine, r: CellRenderer; var f: ScreenFrame
     @Test func textOnASegmentStaysReadable() throws { var s = try Stage("\u{1b}[?25l\u{1b}[43;93m█M"); let p = s.picture(); #expect(p[s.cw / 2, s.ch / 2] == 0x101012) }
     @Test func fontsAndLigatures() {
         #expect(TerminalFont.choose(["Menlo", "JetBrainsMono Nerd Font", "MesloLGS NF", "Symbols Nerd Font"]).text == "MesloLGS NF"); #expect(TerminalFont.choose(["Menlo"]).text == nil); #expect(TerminalFont.choose(["Zed Nerd Font Propo", "Abc Nerd Font Mono"]).text == "Abc Nerd Font Mono")
-        #expect(TerminalFont(family: "Helvetica", installed: []).family == nil); #expect(TerminalFont(installed: []).name == "SF Mono"); let f = TerminalFont(family: "Menlo"); #expect(f.family == "Menlo"); #expect(f.cell.height == ceil(CTFontGetAscent(f[.plain]) + CTFontGetDescent(f[.plain]) + CTFontGetLeading(f[.plain])) + 2)
+        #expect(TerminalFont(family: "Helvetica", installed: []).family == nil); #expect(TerminalFont(installed: []).name == "SF Mono"); let f = TerminalFont(family: "Menlo")
+        #expect(!f.isStandIn); #expect(f.family == "Menlo"); #expect(f.cell.height == ceil(CTFontGetAscent(f[.plain]) + CTFontGetDescent(f[.plain]) + CTFontGetLeading(f[.plain])) + 2)
         #expect(TerminalFont.joins("fi", CTFontCreateWithName("HoeflerText-Regular" as CFString, 12, nil))); #expect(!TerminalFont.joins("->", f[.plain]))
     }
     @Test func aFontServiceThatNeverAnswersDoesNotStopTheTerminal() { let t = ContinuousClock().measure { #expect(TerminalFont.limited("fallback", 0.2) { Thread.sleep(forTimeInterval: 5); return "late" } == "fallback") }; #expect(t < .seconds(2)) }

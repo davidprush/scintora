@@ -35,6 +35,8 @@ public struct SessionStatus: Codable, Equatable, Sendable, Identifiable {
     public var restored: Date?
     /// A command from before the restart that was put at the prompt and still waits for Return.
     public var placed: String?
+    /// The shell itself is in front and no program it started. Nil from a holder that is older than this.
+    public var atPrompt: Bool?
     public init(info: SessionInfo, state: State) { self.info = info; self.state = state }
 }
 public struct AgentAsk: Codable, Sendable {

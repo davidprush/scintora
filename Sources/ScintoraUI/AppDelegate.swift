@@ -13,13 +13,14 @@ import ScintoraHolder
     public func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.mainMenu = menus(); model.keysChanged = { [weak self] in guard let self else { return }; NSApp.mainMenu = self.menus() }
         model.macIsDark = isDark; looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let self else { return }; self.model.macIsDark = self.isDark } }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.model.lookForModels() } }
         open(); model.begin()
     }
     private var isDark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
     public func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { open() }; return true }
     public func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
     public func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
-    public func applicationWillTerminate(_ n: Notification) { model.saveNow() }
+    public func applicationWillTerminate(_ n: Notification) { model.saveNow(); model.stopModels() }
     public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
     public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
     public func windowDidResignKey(_ n: Notification) { model.inFront = false }
@@ -39,8 +40,8 @@ import ScintoraHolder
         func mine(_ c: AppCommand) -> NSMenuItem { let i = NSMenuItem(title: c.title, action: #selector(run(_:)), keyEquivalent: ""); i.target = self; i.representedObject = c.rawValue; return keyed(c, i) }
         let line = NSMenuItem.separator
         _ = menu("Scintora", [theirs("About Scintora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), mine(.settings), line(), theirs("Hide Scintora", #selector(NSApplication.hide(_:)), "h"), theirs("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(), theirs("Quit Scintora", #selector(NSApplication.terminate(_:)), "q")])
-        _ = menu("Session", [mine(.newSession), mine(.newPrivate), mine(.newGroup), mine(.rename), line(), mine(.interrupt), mine(.clear), mine(.resetDisplay), line(), mine(.restart), mine(.delete), line(), keyed(.closeWindow, theirs("Close Window", #selector(NSWindow.performClose(_:))))])
-        _ = menu("Edit", [theirs("Undo", Selector(("undo:")), "z"), theirs("Cut", #selector(NSText.cut(_:)), "x"), keyed(.copy, theirs("Copy", #selector(NSText.copy(_:)))), keyed(.paste, theirs("Paste", #selector(NSText.paste(_:)))), keyed(.selectAll, theirs("Select All", #selector(NSText.selectAll(_:)))), line(), mine(.find), mine(.findNext), mine(.findPrevious)])
+        _ = menu("Session", [mine(.newSession), mine(.newPrivate), mine(.newGroup), mine(.rename), line(), mine(.ask), mine(.interrupt), mine(.clear), mine(.resetDisplay), line(), mine(.restart), mine(.delete), line(), keyed(.closeWindow, theirs("Close Window", #selector(NSWindow.performClose(_:))))])
+        _ = menu("Edit", [theirs("Undo", Selector(("undo:")), "z"), theirs("Redo", Selector(("redo:")), "z", [.command, .shift]), theirs("Cut", #selector(NSText.cut(_:)), "x"), keyed(.copy, theirs("Copy", #selector(NSText.copy(_:)))), keyed(.paste, theirs("Paste", #selector(NSText.paste(_:)))), keyed(.selectAll, theirs("Select All", #selector(NSText.selectAll(_:)))), line(), mine(.find), mine(.findNext), mine(.findPrevious)])
         _ = menu("View", [mine(.splitRight), mine(.splitDown), mine(.closePane), mine(.nextPane), mine(.previousPane), line(), mine(.bigger), mine(.smaller), mine(.usualSize), line(), theirs("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
         NSApp.windowsMenu = menu("Window", [theirs("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), theirs("Zoom", #selector(NSWindow.performZoom(_:))), line(), mine(.nextSession), mine(.previousSession)] + (model.settings.general.numberKeys ? (1...9).map { let i = NSMenuItem(title: "Session \($0)", action: #selector(go(_:)), keyEquivalent: "\($0)"); i.target = self; i.tag = $0 - 1; return i } : []))
         return bar

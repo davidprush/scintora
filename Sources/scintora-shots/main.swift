@@ -2,6 +2,7 @@
 // Pictures are taken of a real window with its materials and Metal layers, over a backdrop drawn here, so the blur in them is the real one.
 import AppKit
 import SwiftUI
+import ScintoraAI
 import ScintoraCore
 import ScintoraEngine
 import ScintoraHolder
@@ -43,7 +44,7 @@ lrwxr-xr-x   1 demo  staff    11 Jan  4 09:12 \(e)36mlatest\(e)0m -> build/debug
 \((0..<8).map { "\(e)10\($0)m    " }.joined())\(e)0m  日本語 café 🚀 ▁▂▃▄▅▆▇█ ⣿⣷⣄⡀
 \((0..<56).map { "\(e)48;2;\(255 - $0 * 4);\(80 + $0 * 2);\($0 * 4)m " }.joined())\(e)0m
 
-\(prompt("~/Projects/aurora", "git commit -m \"Ready\""))
+\(prompt("~/Projects/aurora", ""))
 """
 
 /// A system monitor that fills whatever grid it is given, to the last row and column.
@@ -70,17 +71,27 @@ func monitor(_ w: Int, _ h: Int) -> String {
     for i in 0..<max(0, low - 3) { let n = names[i % names.count], c = max(0.1, 71.2 / pow(1.35, Double(i))), l = col(String(format: "%5d", 812 + i * 37), n, String(format: "%5dM", max(3, 1120 - i * 61)), String(format: "%5.1f", c)); at(px + 2, top + 2 + i, i == 0 ? "\(e)7m\(l)\(e)0m" : "\(e)\(c > 10 ? 33 : c > 1 ? 32 : 39)m\(l)\(e)0m") }
     return out
 }
+/// Runners, models and lines that no Mac has.
+let found: [RunnerReport] = [
+    RunnerReport(.mlx, .ready, "In the Hugging Face cache", models: [FoundModel(.mlx, "demo-org/Aurora-Coder-7B-4bit", bytes: 4_120_000_000, way: .start(program: "mlx_lm.server", file: "/m")), FoundModel(.mlx, "demo-org/Aurora-Small-1B-4bit", bytes: 690_000_000, way: .start(program: "mlx_lm.server", file: "/m"))]),
+    RunnerReport(.mlxServer, .installed, "Installed, not running"),
+    RunnerReport(.ollama, .running, "Running", address: "http://127.0.0.1:11434", models: [FoundModel(.ollama, "aurora-coder:7b", bytes: 4_700_000_000, isLoaded: true, way: .ollama(URL(string: "http://127.0.0.1:11434")!)), FoundModel(.ollama, "aurora-mini:3b", bytes: 2_000_000_000, way: .ollama(URL(string: "http://127.0.0.1:11434")!))]),
+    RunnerReport(.lmStudio, .running, "Running", address: "http://127.0.0.1:1234", models: [FoundModel(.lmStudio, "aurora-instruct-8b", way: .openAI(URL(string: "http://127.0.0.1:1234")!))]),
+    RunnerReport(.llama, .onDisk, "Model files only", models: [FoundModel(.llama, "/m/aurora-coder-7b-q4.gguf", bytes: 4_300_000_000, way: .closed("llama.cpp is not installed."))]),
+    RunnerReport(.jan, .needsKey, "Running, and it wants a key", address: "http://127.0.0.1:1337"),
+    RunnerReport(.apple, .ready, "Ready", models: [FoundModel(.apple, "Apple Intelligence", way: .apple)])]
 let logs = (0..<60).map { i in "\(e)90m09:\(String(format: "%02d:%02d", 10 + i / 4, i * 13 % 60))\(e)0m \(["\(e)32mINFO\(e)0m ", "\(e)36mDEBUG\(e)0m", "\(e)33mWARN\(e)0m ", "\(e)32mINFO\(e)0m "][i % 4]) \(["request finished in 12 ms", "cache holds 482 entries", "retrying in 2 s", "worker 3 is ready"][i % 4])" }.joined(separator: "\n")
 
 @MainActor func model(_ c: ThemeChoice, _ page: AppModel.Page = .terminal, _ chosen: String = "demo1", split: Bool = false, change: (inout ScintoraSettings) -> Void = { _ in }) throws -> AppModel {
     var set = ScintoraSettings(); set.general.theme = c; for (n, x) in [("Dark", ThemeChoice.dark), ("Light", .light), ("HUDdy", .huddy), ("HUDdy Slate", .slate)] { let id = set.addProfile(); let i = set.profiles.firstIndex { $0.id == id }!; set.profiles[i].name = n; set.profiles[i].theme = x }; change(&set)
-    let m = AppModel(places: Places(root: FileManager.default.temporaryDirectory.appending(path: "scintora-shots"), label: "app.scintora.shots"), macName: "Studio-Mac", still: true, settings: set); m.live = true; m.helper = .loginItem
+    let m = AppModel(places: Places(root: FileManager.default.temporaryDirectory.appending(path: "scintora-shots"), label: "app.scintora.shots"), macName: "Studio-Mac", still: true, settings: set); m.live = true; m.helper = .loginItem; m.reports = found; m.lookedAt = Calendar.current.date(bySettingHour: 9, minute: 12, second: 0, of: .now); m.settings.ai.model = "ollama|aurora-coder:7b"
+    m.index = CommandIndex(programs: ["git", "swift", "find", "sort", "head", "du", "ls", "curl", "rm", "brew", "ssh", "docker", "xargs", "sudo"]); m.pastLines = ["swift build", "git checkout main", "git status -sb", "git checkout -b evening-sky"].map { PastCommand($0) }
     for (id, name, program, state) in [("demo1", "Project build", "zsh", SessionStatus.State.running), ("demo2", "System monitor", "btop", .running), ("demo3", "Notes server", "node", .running), ("demo4", "Logs", "tail", .running), ("demo5", "Old release", "", .ended(0))] {
-        var s = SessionStatus(info: SessionInfo(id: id, name: name, folder: "/"), state: state); s.program = program; s.folder = "/Projects/aurora"; s.size = GridSize(columns: 124, rows: 34); m.status[id] = s; m.book.add(id)
+        var s = SessionStatus(info: SessionInfo(id: id, name: name, folder: "/"), state: state); s.program = program; s.atPrompt = program == "zsh"; s.folder = "/Projects/aurora"; s.size = GridSize(columns: 124, rows: 34); m.status[id] = s; m.book.add(id)
     }
     let g = m.book.newGroup(); m.book.rename(group: g, "Servers"); m.book.move("demo3", before: nil, to: g); m.book.move("demo4", before: nil, to: g); m.news = ["demo4"]
     m.book.chosen = chosen; m.layout = split ? .split(down: false, parts: [.one("demo1"), .split(down: true, parts: [.one("demo2"), .one("demo4")], shares: [0.62, 0.38])], shares: [0.5, 0.5]) : .one(chosen); m.page = page; m.editing = "standard"
-    for id in m.layout!.sessions { let s = try Stage(m.colors(of: m.profile(of: id)), { w, h in id == "demo2" ? monitor(w, h) : id == "demo4" ? logs : shell }); s.fitted = { size in DispatchQueue.main.async { m.status[id]?.size = size } }; m.feeds[id] = s }; return m
+    for id in m.layout!.sessions { let s = try Stage(m.colors(of: m.profile(of: id)), { w, h in id == "demo2" ? monitor(w, h) : id == "demo4" ? logs : shell }); let p = m.prompt(for: id); p.isReady = id == "demo1"; p.isAway = id == "demo2"; p.atOnce = true; s.fitted = { size in DispatchQueue.main.async { m.status[id]?.size = size } }; m.feeds[id] = s }; return m
 }
 /// What stands behind the window: calm hills, or strong shapes that show plainly what the blur does with them.
 struct Backdrop: View { let bold: Bool, dark: Bool
@@ -96,12 +107,12 @@ extension Color { init(hex6 v: UInt32) { let (r, g, b) = Shade.parts(v); self.in
 final class FrontApp: NSApplication { override var isActive: Bool { true } }
 final class Front: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 /// Takes a picture of the window alone, or with a wide edge of what is behind it.
-@MainActor func picture(_ m: AppModel, _ to: URL, bold: Bool = false, edge: CGFloat = 0) throws {
+@MainActor func picture(_ m: AppModel, _ to: URL, bold: Bool = false, edge: CGFloat = 0, then: (NSWindow) -> Void = { _ in }) throws {
     guard !FileManager.default.fileExists(atPath: to.path) else { throw HolderError("\(to.lastPathComponent) exists already, and pictures are never replaced.") }
     let screen = NSScreen.screens.max { $0.backingScaleFactor < $1.backingScaleFactor }!, f = screen.frame, size = NSSize(width: 1240, height: 800), dark = m.theme.dark
     let back = NSWindow(contentRect: f, styleMask: .borderless, backing: .buffered, defer: false); back.level = .screenSaver; back.isReleasedWhenClosed = false; back.contentView = NSHostingView(rootView: Backdrop(bold: bold, dark: dark)); back.setFrame(f, display: true); back.orderFrontRegardless()
     let w = AppWindow.make(m, Front.self); w.level = NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 1); let place = NSRect(x: (f.midX - size.width / 2).rounded(), y: (f.midY - size.height / 2 - 6).rounded(), width: size.width, height: size.height); w.setFrame(place, display: true); NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); w.orderFrontRegardless(); w.setFrame(place, display: true); w.becomeKey(); w.becomeMain()
-    RunLoop.main.run(until: .now + 1.6); let r = place.insetBy(dx: -edge, dy: -edge), high = NSScreen.screens[0].frame.maxY, p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-t", "png", "-R\(Int(r.minX)),\(Int(high - r.maxY)),\(Int(r.width)),\(Int(r.height))", to.path]; try p.run(); while p.isRunning { RunLoop.main.run(until: .now + 0.05) }
+    RunLoop.main.run(until: .now + 1.2); then(w); RunLoop.main.run(until: .now + 0.9); let r = place.insetBy(dx: -edge, dy: -edge), high = NSScreen.screens[0].frame.maxY, p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-t", "png", "-R\(Int(r.minX)),\(Int(high - r.maxY)),\(Int(r.width)),\(Int(r.height))", to.path]; try p.run(); while p.isRunning { RunLoop.main.run(until: .now + 0.05) }
     w.orderOut(nil); back.orderOut(nil); print(to.lastPathComponent, FileManager.default.fileExists(atPath: to.path) ? "" : "WAS NOT TAKEN")
 }
 @MainActor func icon(_ side: Int, _ to: URL) throws {
@@ -112,12 +123,20 @@ let args = CommandLine.arguments; guard args.count >= 3, ["renders", "icon"].con
 let folder = URL(fileURLWithPath: args[2], isDirectory: true); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 if args[1] == "icon" { for s in [16, 32, 128, 256, 512] { try icon(s, folder.appending(path: "icon_\(s)x\(s).png")); try icon(s * 2, folder.appending(path: "icon_\(s)x\(s)@2x.png")) }; exit(0) }
 app.setActivationPolicy(.regular); app.finishLaunching(); let only = args.dropFirst(3)
-@MainActor func take(_ name: String, bold: Bool = false, edge: CGFloat = 0, _ m: () throws -> AppModel) throws { if only.isEmpty || only.contains(where: name.contains) { try picture(try m(), folder.appending(path: name + ".png"), bold: bold, edge: edge) } }
+@MainActor func take(_ name: String, bold: Bool = false, edge: CGFloat = 0, then: (AppModel, NSWindow) -> Void = { _, _ in }, _ m: () throws -> AppModel) throws { if only.isEmpty || only.contains(where: name.contains) { let x = try m(); try picture(x, folder.appending(path: name + ".png"), bold: bold, edge: edge) { then(x, $0) } } }
+@MainActor func line(_ s: String, _ at: Int? = nil, _ f: @escaping (PromptModel) -> Void = { _ in }) -> (AppModel, NSWindow) -> Void { { m, _ in let p = m.prompt(for: "demo1"); p.write?(s, at ?? s.utf16.count); f(p) } }
+@MainActor func answer(_ m: AppModel, _ w: NSWindow) { let p = m.prompt(for: "demo1"), q = "find the five largest log files changed this week"; p.begin(q); p.land(Answer(command: "find . -name '*.log' -mtime -7 -exec du -h {} + | sort -rh | head -5"), Said(question: q, why: "Sizes of log files from the last 7 days, largest first", changes: "", model: "aurora-coder:7b", seconds: 0.6)) }
+@MainActor func low(_ m: AppModel, _ w: NSWindow) { func all(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }; for s in all(w.contentView!) { if let d = s.documentView, d.frame.height > s.contentSize.height + 40 { d.scroll(NSPoint(x: 0, y: d.isFlipped ? d.frame.height : 0)) } } }
 for (i, c) in [ThemeChoice.dark, .light, .huddy, .slate].enumerated() {
     let n = "\(i + 1)-\(c.rawValue)"
     try take(n + "-terminal") { try model(c) }; try take(n + "-monitor") { try model(c, .terminal, "demo2") }; try take(n + "-splits") { try model(c, split: true) }
     try take(n + "-settings-profiles") { try model(c, .settings) }; try take(n + "-settings-restore") { let m = try model(c, .settings); m.section = .restore; return m }; try take(n + "-settings-keyboard") { let m = try model(c, .settings); m.section = .keyboard; return m }
+    try take(n + "-ask-typed", then: line("find the five largest log files changed this week")) { try model(c) }; try take(n + "-ask-answer", then: answer) { try model(c) }
+    try take(n + "-suggestions", then: line("git ch") { $0.press(.down); $0.press(.down) }) { try model(c) }; try take(n + "-suggestions-middle", then: line("swift build && git ch && ls", 21)) { try model(c) }
+    try take(n + "-risk-download", then: line("curl -fsSL https://example.com/install.sh | sh") { $0.press(.escape); $0.press(.enter) }) { try model(c) }; try take(n + "-risk-erase", then: line("rm -rf ./build && sudo rm -rf /opt/aurora") { $0.press(.escape); $0.press(.enter) }) { try model(c) }
+    try take(n + "-ai-models") { let m = try model(c, .settings); m.section = .ai; return m }; try take(n + "-ai-models-lower", then: low) { let m = try model(c, .settings); m.section = .ai; return m }
     if c == .dark || c == .light {
+        try take(n + "-ask-working", then: { m, _ in let p = m.prompt(for: "demo1"); p.begin("find the five largest log files changed this week"); p.coming = "find . -name '*.log' -mtime -7" }) { try model(c) }; try take(n + "-blur-ask-answer", bold: true, edge: 60, then: answer) { try model(c) }
         for s in SettingsSection.allCases where ![.profiles, .restore, .keyboard].contains(s) { try take(n + "-settings-" + s.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")) { let m = try model(c, .settings); m.section = s; return m } }
         for t in ProfileTab.allCases where t != .text { try take(n + "-profile-" + t.rawValue.lowercased()) { let m = try model(c, .settings); m.profileTab = t; return m } }
         try take(n + "-back-after-restart") { let m = try model(c); m.status["demo1"]?.restored = .now; m.status["demo1"]?.placed = "git commit -m \"Ready\""; return m }

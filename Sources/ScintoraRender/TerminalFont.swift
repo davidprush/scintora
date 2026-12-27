@@ -25,19 +25,24 @@ public struct TerminalFont: @unchecked Sendable { // CTFont never changes and is
     }
     /// The families whose letters are all equally wide. It opens every one, so it is used away from the main thread.
     public static func evenFamilies() -> [String] {
-        ((CTFontManagerCopyAvailableFontFamilyNames() as? [String]) ?? []).filter { n in !n.hasPrefix(".") && !n.contains("Emoji") && (named(n, [], 12, []).map { advance($0, 0x4d) > 0 && advance($0, 0x4d) == advance($0, 0x69) && advance($0, 0x57) == advance($0, 0x2e) } ?? false) }.sorted()
+        ((CTFontManagerCopyAvailableFontFamilyNames() as? [String]) ?? []).filter { n in !n.hasPrefix(".") && !n.contains("Emoji") && (lookups.withLock { named(n, [], 12, []) }.map { advance($0, 0x4d) > 0 && advance($0, 0x4d) == advance($0, 0x69) && advance($0, 0x57) == advance($0, 0x2e) } ?? false) }.sorted()
     }
     /// Only Core Text is used here, because AppKit's font manager can wait for ever outside the main thread. The font service is another process. If it doesn't answer in time the terminal still opens, with the system's own face.
-    static func limited<T: Sendable>(_ otherwise: T, _ seconds: Double = 3, _ find: @escaping @Sendable () -> T) -> T {
+    static func limited<T: Sendable>(_ otherwise: @autoclosure () -> T, _ seconds: Double = 3, _ find: @escaping @Sendable () -> T) -> T {
         let found = Found<T>(), done = DispatchSemaphore(value: 0)
         Thread.detachNewThread { let v = find(); found.lock.withLock { found.value = v }; done.signal() }
-        return done.wait(timeout: .now() + seconds) == .success ? found.lock.withLock { found.value } ?? otherwise : otherwise
+        return done.wait(timeout: .now() + seconds) == .success ? found.lock.withLock { found.value } ?? otherwise() : otherwise()
     }
-    private struct Made: @unchecked Sendable { var family: String?, faces: [CTFont] }
+    /// Lookups wait for another process. They run one after another on threads of their own and never on Swift's shared ones: with all of those waiting, the answer had no thread to arrive on and every one stood still. Drawing does not wait for this lock.
+    private static let lookups = NSLock()
+    public static func away<T: Sendable>(_ find: @escaping @Sendable () -> T) async -> T { await withCheckedContinuation { c in Thread.detachNewThread { c.resume(returning: find()) } } }
+    private struct Made: @unchecked Sendable { var family: String?, faces: [CTFont], late = false }
+    /// The font service was too slow, so this is the system's own face for now. Asking again later gives the font that was meant.
+    public let isStandIn: Bool
     /// An empty family chooses by itself. A family that is not even, or not installed, falls back the same way.
     public init(family wanted: String = "", size: CGFloat = 12.5, lineHeight: CGFloat = 1, letterSpacing: CGFloat = 1, smooth: Bool = true, installed: [String]? = nil) {
-        let made = Self.limited(Self.system(size, behind: [])) { Self.make(wanted, size, installed ?? (CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])) }
-        self.size = size; family = made.family; faces = made.faces
+        let made = Self.limited({ var m = Self.system(size, behind: []); m.late = true; return m }()) { Self.lookups.withLock { Self.make(wanted, size, installed ?? (CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])) } }
+        self.size = size; family = made.family; faces = made.faces; isStandIn = made.late
         let up = CTFontGetAscent(faces[0]), low = CTFontGetDescent(faces[0])
         spacing = [lineHeight, letterSpacing]; self.smooth = smooth; cell = CGSize(width: Self.advance(faces[0], 0x30) * letterSpacing, height: ceil((ceil(up + low + CTFontGetLeading(faces[0])) + 2) * lineHeight)); rise = ((cell.height - up - low) / 2 + low).rounded()
     }
