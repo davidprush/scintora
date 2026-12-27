@@ -80,6 +80,8 @@ public struct GeneralSettings: Codable, Equatable, Sendable {
     public var shell = ""
     public var sameProfile = false, numberKeys = true, dimPanes = true
     public var sidebarWidth = GeneralSettings.defaultSidebarWidth
+    public var chrome = ChromeState()
+    public var windowFrame: WindowFrame?
     public init() {}
 }
 public enum RecoveryChoice: String, Codable, CaseIterable, Sendable { case safe, textOnly, all
@@ -142,7 +144,7 @@ public struct ScintoraSettings: Codable, Equatable, Sendable {
     var tidy: ScintoraSettings {
         var s = self; s.schema = Self.current; var seen = Set<String>(); s.profiles = profiles.map(\.tidy).filter { seen.insert($0.id).inserted }; if s.profiles.isEmpty { s.profiles = [Profile()] }
         if !s.profiles.contains(where: { $0.id == s.defaultProfile }) { s.defaultProfile = s.profiles[0].id }
-        s.general.sidebarWidth = GeneralSettings.clampSidebarWidth(general.sidebarWidth); s.recovery.programs = recovery.programs.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains("/") && !$0.contains(" ") }; s.recovery.rows = recovery.rows.map { max(0, $0) }; return s
+        s.general.sidebarWidth = GeneralSettings.clampSidebarWidth(general.sidebarWidth); s.general.chrome = general.chrome.tidy; if let wf = general.windowFrame, !wf.isValid { s.general.windowFrame = nil }; s.recovery.programs = recovery.programs.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains("/") && !$0.contains(" ") }; s.recovery.rows = recovery.rows.map { max(0, $0) }; return s
     }
 }
 

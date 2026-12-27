@@ -73,4 +73,108 @@ struct ChromeUITests {
         b.program = "btop"
         #expect(!a.sameDisplay(as: b))
     }
+
+    @Test func coldStartRoundTripAllChromeCombinationsAndTerminateFlush() throws {
+        func makePlaces() throws -> Places {
+            let root = URL(fileURLWithPath: "/tmp/sct-persist-(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            return Places(root: root, label: "test")
+        }
+
+        // 1. All panes visible + default width
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.settings.general.theme = .dark
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(m2.chrome.showsSidebar && m2.chrome.showsTopBar && !m2.chrome.isExpanded)
+            #expect(m2.sidebarWidth == GeneralSettings.defaultSidebarWidth)
+            #expect(m2.settings.general.theme == .dark)
+            #expect(m2.menuTitle(for: .toggleSidebar) == "Hide Sessions Sidebar")
+            #expect(m2.menuTitle(for: .toggleTopBar) == "Hide Top Bar")
+            #expect(m2.menuTitle(for: .toggleExpand) == "Expand Terminal")
+        }
+
+        // 2. Top header bar hidden + Sessions sidebar visible
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.toggleTopBar()
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(m2.chrome.showsSidebar && !m2.chrome.showsTopBar && !m2.chrome.isExpanded)
+            #expect(m2.menuTitle(for: .toggleSidebar) == "Hide Sessions Sidebar")
+            #expect(m2.menuTitle(for: .toggleTopBar) == "Show Top Bar")
+            #expect(m2.menuTitle(for: .toggleExpand) == "Expand Terminal")
+        }
+
+        // 3. Sessions sidebar hidden + Top header bar visible
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.toggleSidebar()
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(!m2.chrome.showsSidebar && m2.chrome.showsTopBar && !m2.chrome.isExpanded)
+            #expect(m2.menuTitle(for: .toggleSidebar) == "Show Sessions Sidebar")
+            #expect(m2.menuTitle(for: .toggleTopBar) == "Hide Top Bar")
+        }
+
+        // 4a. Expand Terminal active (both visible before expand) -> relaunch -> Restore Panes restores both
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.toggleExpandTerminal()
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(m2.chrome.isExpanded && !m2.chrome.showsSidebar && !m2.chrome.showsTopBar)
+            #expect(m2.menuTitle(for: .toggleExpand) == "Restore Panes")
+            #expect(m2.menuTitle(for: .toggleSidebar) == "Show Sessions Sidebar")
+            #expect(m2.menuTitle(for: .toggleTopBar) == "Show Top Bar")
+
+            m2.toggleExpandTerminal()
+            #expect(!m2.chrome.isExpanded && m2.chrome.showsSidebar && m2.chrome.showsTopBar)
+            #expect(m2.menuTitle(for: .toggleExpand) == "Expand Terminal")
+        }
+
+        // 4b. Expand Terminal active (sidebar already hidden before expand) -> relaunch -> Restore Panes restores exact prior state
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.toggleSidebar()          // sidebar hidden, top bar visible
+            m1.toggleExpandTerminal()   // both hidden, savedSidebar = false, savedTopBar = true
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(m2.chrome.isExpanded && !m2.chrome.showsSidebar && !m2.chrome.showsTopBar)
+            m2.toggleExpandTerminal()
+            #expect(!m2.chrome.isExpanded && !m2.chrome.showsSidebar && m2.chrome.showsTopBar)
+        }
+
+        // 5 & 8. Custom dragged sidebar width (312 pt) + WindowFrame persist cleanly across immediate flush + relaunch
+        do {
+            let p = try makePlaces()
+            defer { try? FileManager.default.removeItem(at: p.root) }
+            let m1 = AppModel(places: p)
+            m1.commitSidebarWidth(312)
+            m1.recordWindowFrame(WindowFrame(x: 90, y: 60, width: 1500, height: 920))
+            // Simulates rapid ⌘Q immediately after drag/resize without waiting for 250ms debounce.
+            m1.flushPendingSaves()
+
+            let m2 = AppModel(places: p)
+            #expect(m2.sidebarWidth == 312)
+            #expect(m2.settings.general.sidebarWidth == 312)
+            #expect(m2.settings.general.windowFrame == WindowFrame(x: 90, y: 60, width: 1500, height: 920))
+        }
+    }
 }

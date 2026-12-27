@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 — 2026-12-27
+
+### Fixed
+- **Full UI & Layout State Persistence:** Persisted `ChromeState` (Sessions sidebar visibility, Top header bar visibility, Expand Terminal state, and remembered pre-expand pane visibility) and main window frame (`WindowFrame`) inside `ScintoraSettings` with 100% backward-compatible loading for existing `1.0.0` / `1.1.0` `settings.json` files.
+- **Immediate Flush on Close & Quick `⌘Q`:** Added synchronous `flushPendingSaves()` on `AppModel` called in both `windowWillClose` and `applicationWillTerminate` so quitting immediately after toggling panes or resizing the sidebar never loses state.
+- **Cold-Launch View Menu Sync:** Initialized dynamic View menu titles (`Hide/Show Sessions Sidebar`, `Hide/Show Top Bar`, `Expand Terminal` / `Restore Panes`) directly from restored chrome state at launch.
+
 ## 1.1.0 — 2026-12-27
 
 ### Added

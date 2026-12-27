@@ -107,4 +107,58 @@ struct ChromeAndScrollTests {
         acc.reset()
         #expect(acc.residual == 0)
     }
+
+    @Test func backwardCompatibleDecodeOfLegacySettingsJSON() throws {
+        let dir = URL(fileURLWithPath: "/tmp/sct-compat-(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Simulate a 1.1.0 settings.json that lacks the new chrome and windowFrame keys.
+        let legacyJSON = """
+        {
+          "schema": 2,
+          "defaultProfile": "standard",
+          "general": {
+            "theme": "dark",
+            "sidebarWidth": 288,
+            "numberKeys": true,
+            "dimPanes": true
+          }
+        }
+        """
+        let store = SettingsStore(folder: dir)
+        try Data(legacyJSON.utf8).write(to: store.file)
+
+        let (loaded, outcome) = store.load()
+        #expect(outcome == .read)
+        #expect(loaded.general.theme == .dark)
+        #expect(loaded.general.sidebarWidth == 288)
+        #expect(loaded.general.chrome == ChromeState(showsSidebar: true, showsTopBar: true))
+        #expect(!loaded.general.chrome.isExpanded)
+        #expect(loaded.general.windowFrame == nil)
+    }
+
+    @Test func chromeStateAndWindowFrameRoundTrip() throws {
+        let dir = URL(fileURLWithPath: "/tmp/sct-wf-(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SettingsStore(folder: dir)
+        var s = ScintoraSettings()
+        var c = ChromeState()
+        c.toggleSidebar()   // sidebar hidden, top bar visible
+        c.toggleExpand()    // expanded; remembers savedSidebar = false, savedTopBar = true
+        s.general.chrome = c
+        s.general.windowFrame = WindowFrame(x: 120, y: 80, width: 1440, height: 900)
+        try store.save(s)
+
+        let (loaded, outcome) = store.load()
+        #expect(outcome == .read)
+        #expect(loaded.general.chrome.isExpanded)
+        #expect(!loaded.general.chrome.showsSidebar)
+        #expect(!loaded.general.chrome.showsTopBar)
+        #expect(!loaded.general.chrome.savedSidebar)
+        #expect(loaded.general.chrome.savedTopBar)
+        #expect(loaded.general.windowFrame == WindowFrame(x: 120, y: 80, width: 1440, height: 900))
+    }
 }

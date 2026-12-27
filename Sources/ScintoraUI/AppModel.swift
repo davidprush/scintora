@@ -15,7 +15,7 @@ import ScintoraRender
     public enum HelperState: Equatable, Sendable { case starting, loginItem, direct, failed(String) }
 
     public var page = Page.terminal
-    public var chrome = ChromeState()
+    public var chrome = ChromeState() { didSet { if chrome != oldValue, settings.general.chrome != chrome { settings.general.chrome = chrome } } }
     public var liveSidebarWidth: Double?
     public var sidebarWidth: Double { liveSidebarWidth ?? settings.general.sidebarWidth }
     public func previewSidebarWidth(_ w: Double) { liveSidebarWidth = GeneralSettings.clampSidebarWidth(w) }
@@ -24,6 +24,10 @@ import ScintoraRender
     public func toggleSidebar() { chrome.toggleSidebar() }
     public func toggleTopBar() { chrome.toggleTopBar() }
     public func toggleExpandTerminal() { chrome.toggleExpand() }
+    public func recordWindowFrame(_ frame: WindowFrame) {
+        guard frame.isValid, settings.general.windowFrame != frame else { return }
+        settings.general.windowFrame = frame
+    }
     public func menuTitle(for c: AppCommand) -> String {
         switch c {
         case .toggleSidebar: chrome.showsSidebar ? "Hide Sessions Sidebar" : "Show Sessions Sidebar"
@@ -108,7 +112,7 @@ import ScintoraRender
         self.places = places; self.bundled = bundled; self.macName = macName; self.still = still; store = SettingsStore(folder: places.root)
         var s = given ?? ScintoraSettings(), note: String?
         if given == nil, !still { let (r, how) = store.load(); s = r; switch how { case .damaged(let f): note = "The settings could not be read, so the usual ones are used. The old file was kept as \(f)."; case .newer(let f): note = "The settings were made by a newer Scintora. What this version knows was taken over, and the file was kept as \(f)."; default: break } }
-        settings = s; macIsDark = true; editing = s.defaultProfile; layout = s.layout; notice = note
+        settings = s; chrome = s.general.chrome; macIsDark = true; editing = s.defaultProfile; layout = s.layout; notice = note
         var b = s.book ?? SessionBook(macName: macName); b.addGroup(MacGroup(id: SessionBook.here, name: macName)); b.follow(macName: macName); book = b
     }
     public nonisolated static var thisMac: String { (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "This Mac" }
@@ -158,9 +162,11 @@ import ScintoraRender
             catch { Task { @MainActor [weak self] in self?.problem = "The settings could not be saved. \(error)" } }
         }
     }
-    /// Synchronous flush used only during app termination.
-    public func saveSynchronously() {
+    /// Immediately cancels any pending debounce and synchronously flushes settings + layout to disk.
+    /// Called on windowWillClose and applicationWillTerminate so rapid ⌘Q never loses state.
+    public func flushPendingSaves() {
         saving?.cancel()
+        saving = nil
         if unsaved, !still {
             unsaved = false
             let snap = whole, p = places, st = store, tellNet = netChanged; netChanged = false
@@ -170,6 +176,7 @@ import ScintoraRender
             saveQueue.sync {}
         }
     }
+    public func saveSynchronously() { flushPendingSaves() }
     func backgroundImage(at path: String) -> NSImage? {
         guard !path.isEmpty else { return nil }
         if let cached = bgImages[path] { return cached }

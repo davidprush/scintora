@@ -1,4 +1,4 @@
-// Smooth high-precision scroll delta accumulation and window chrome visibility state machine.
+// Smooth high-precision scroll delta accumulation, window chrome visibility state machine, and persisted window frame.
 import Foundation
 
 /// Accumulates fractional trackpad deltas and discrete wheel ticks into clean whole-line scroll steps.
@@ -34,16 +34,36 @@ public struct ScrollAccumulator: Equatable, Sendable {
 }
 
 /// Manages visibility of the Sessions sidebar, Top header bar, and one-click Expand Terminal mode.
-public struct ChromeState: Equatable, Sendable {
+/// Fully Codable so every pane visibility state and pre-expand memory persists across quits and relaunches.
+public struct ChromeState: Codable, Equatable, Sendable {
     public var showsSidebar: Bool = true
     public var showsTopBar: Bool = true
     public private(set) var isExpanded: Bool = false
-    private var savedSidebar: Bool = true
-    private var savedTopBar: Bool = true
+    public private(set) var savedSidebar: Bool = true
+    public private(set) var savedTopBar: Bool = true
 
-    public init(showsSidebar: Bool = true, showsTopBar: Bool = true) {
-        self.showsSidebar = showsSidebar
-        self.showsTopBar = showsTopBar
+    public init(showsSidebar: Bool = true, showsTopBar: Bool = true, isExpanded: Bool = false, savedSidebar: Bool = true, savedTopBar: Bool = true) {
+        self.showsSidebar = isExpanded ? false : showsSidebar
+        self.showsTopBar = isExpanded ? false : showsTopBar
+        self.isExpanded = isExpanded
+        self.savedSidebar = savedSidebar
+        self.savedTopBar = savedTopBar
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case showsSidebar, showsTopBar, isExpanded, savedSidebar, savedTopBar
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let exp = try c.decodeIfPresent(Bool.self, forKey: .isExpanded) ?? false
+        let sb = try c.decodeIfPresent(Bool.self, forKey: .showsSidebar) ?? !exp
+        let tb = try c.decodeIfPresent(Bool.self, forKey: .showsTopBar) ?? !exp
+        self.showsSidebar = exp ? false : sb
+        self.showsTopBar = exp ? false : tb
+        self.isExpanded = exp
+        self.savedSidebar = try c.decodeIfPresent(Bool.self, forKey: .savedSidebar) ?? true
+        self.savedTopBar = try c.decodeIfPresent(Bool.self, forKey: .savedTopBar) ?? true
     }
 
     /// Toggles the left Sessions sidebar. Revealing it while expanded exits expanded mode cleanly.
@@ -80,5 +100,21 @@ public struct ChromeState: Equatable, Sendable {
             showsTopBar = false
             isExpanded = true
         }
+    }
+
+    /// Ensures invariant consistency after decoding from disk.
+    public var tidy: ChromeState {
+        isExpanded ? ChromeState(showsSidebar: false, showsTopBar: false, isExpanded: true, savedSidebar: savedSidebar, savedTopBar: savedTopBar) : self
+    }
+}
+
+/// Persisted main window frame (in macOS screen coordinates).
+public struct WindowFrame: Codable, Equatable, Sendable {
+    public var x: Double, y: Double, width: Double, height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x; self.y = y; self.width = width; self.height = height
+    }
+    public var isValid: Bool {
+        x.isFinite && y.isFinite && width.isFinite && height.isFinite && width >= 860 && height >= 480 && width <= 16_000 && height <= 16_000
     }
 }

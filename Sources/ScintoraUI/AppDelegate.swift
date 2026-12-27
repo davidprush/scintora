@@ -21,15 +21,31 @@ import ScintoraHolder
     public func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
     public func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
     /// Nobody can compare digits without a window.
-    public func windowWillClose(_ n: Notification) { if model.pairing { model.closePairing() } }
+    public func windowWillClose(_ n: Notification) {
+        if model.pairing { model.closePairing() }
+        if let w = n.object as? NSWindow ?? window { persistWindowFrame(w) }
+        model.flushPendingSaves()
+    }
+    public func windowDidResize(_ n: Notification) { if let w = n.object as? NSWindow ?? window { persistWindowFrame(w) } }
+    public func windowDidMove(_ n: Notification) { if let w = n.object as? NSWindow ?? window { persistWindowFrame(w) } }
+    private func persistWindowFrame(_ w: NSWindow) {
+        let f = w.frame
+        model.recordWindowFrame(WindowFrame(x: f.origin.x.rounded(), y: f.origin.y.rounded(), width: f.size.width.rounded(), height: f.size.height.rounded()))
+        w.saveFrame(usingName: "main")
+    }
     public func application(_ application: NSApplication, open urls: [URL]) { open(); for u in urls { _ = model.handle(url: u) } }
-    public func applicationWillTerminate(_ n: Notification) { model.stopBridge(); model.saveSynchronously(); model.stopModels() }
+    public func applicationWillTerminate(_ n: Notification) { if let w = window { persistWindowFrame(w) }; model.stopBridge(); model.flushPendingSaves(); model.stopModels() }
     public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
     public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
     public func windowDidResignKey(_ n: Notification) { model.inFront = false }
     private func open() {
         if let w = window { w.makeKeyAndOrderFront(nil); return }
-        let w = AppWindow.make(model); w.delegate = self; w.center(); w.setFrameAutosaveName("main"); window = w; w.makeKeyAndOrderFront(nil); NSApp.activate()
+        let w = AppWindow.make(model); w.delegate = self; w.center(); _ = w.setFrameAutosaveName("main")
+        if let wf = model.settings.general.windowFrame, wf.isValid {
+            let rect = NSRect(x: wf.x, y: wf.y, width: wf.width, height: wf.height)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(rect) }) { w.setFrame(rect, display: true) }
+        }
+        window = w; w.makeKeyAndOrderFront(nil); NSApp.activate()
     }
 
     // MARK: Menus
@@ -40,7 +56,7 @@ import ScintoraHolder
         func menu(_ t: String, _ items: [NSMenuItem]) -> NSMenu { let m = NSMenu(title: t); items.forEach(m.addItem); let i = NSMenuItem(); i.submenu = m; bar.addItem(i); return m }
         func theirs(_ t: String, _ s: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem { let i = NSMenuItem(title: t, action: s, keyEquivalent: k); i.keyEquivalentModifierMask = mods; return i }
         func keyed(_ c: AppCommand, _ i: NSMenuItem) -> NSMenuItem { let k = model.settings.shortcut(c); i.keyEquivalent = k.menuKey; i.keyEquivalentModifierMask = k.mods.flags; return i }
-        func mine(_ c: AppCommand) -> NSMenuItem { let i = NSMenuItem(title: c.title, action: #selector(run(_:)), keyEquivalent: ""); i.target = self; i.representedObject = c.rawValue; return keyed(c, i) }
+        func mine(_ c: AppCommand) -> NSMenuItem { let i = NSMenuItem(title: model.menuTitle(for: c), action: #selector(run(_:)), keyEquivalent: ""); i.target = self; i.representedObject = c.rawValue; return keyed(c, i) }
         let line = NSMenuItem.separator
         _ = menu("Scintora", [theirs("About Scintora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), mine(.settings), line(), theirs("Hide Scintora", #selector(NSApplication.hide(_:)), "h"), theirs("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(), theirs("Quit Scintora", #selector(NSApplication.terminate(_:)), "q")])
         _ = menu("Session", [mine(.newSession), mine(.newPrivate), mine(.newGroup), mine(.rename), line(), mine(.ask), mine(.interrupt), mine(.clear), mine(.resetDisplay), line(), mine(.restart), mine(.delete), line(), keyed(.closeWindow, theirs("Close Window", #selector(NSWindow.performClose(_:))))])
