@@ -24,7 +24,7 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     public var onFocus: (() -> Void)?
     /// Typing and pasting that belong to the line in the prompt bar go there. False keeps them here.
     var redirect: ((NSEvent) -> Bool)?, takesPaste: ((String) -> Bool)?
-    private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, wheel = 0.0, pressed = MouseMove.Button.none, blink: Timer?, phase = true, steady = true, textBlinks = false
+    private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, scroller = ScrollAccumulator(), pressed = MouseMove.Button.none, blink: Timer?, phase = true, steady = true, textBlinks = false
 
     public override init(font: TerminalFont, colors: TerminalColors, still: Bool = false, scale: CGFloat = 2) throws {
         try super.init(font: font, colors: colors, still: still, scale: scale)
@@ -145,11 +145,34 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     public override func rightMouseDown(with e: NSEvent) { if !tell(.press, .right, e) { super.rightMouseDown(with: e) } }
     public override func rightMouseUp(with e: NSEvent) { if !tell(.release, .right, e) { super.rightMouseUp(with: e) } }
     public override func scrollWheel(with e: NSEvent) {
-        wheel += e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / renderer.cell.height : e.scrollingDeltaY * 3
-        let n = Int(wheel); guard n != 0 else { return }; wheel -= Double(n)
-        if choices.programsGetMouse, feed?.use({ $0.wantsMouse }) == true, !e.modifierFlags.contains(.shift) { for _ in 0..<min(abs(n), 20) { _ = tell(.press, n > 0 ? .wheelUp : .wheelDown, e) }; return }
-        if choices.scrollFullScreen, feed?.use({ $0.onAlternateScreen && $0.mode(.alternateScroll) }) == true { let k = KeyPress(keyCode: n > 0 ? 126 : 125); if let d = feed?.use({ $0.encode(k) }) { for _ in 0..<min(abs(n), 20) { feed?.send(d) } }; return }
-        feed?.use { $0.scroll(.by(-n)) }; refresh()
+        if (e.phase == .ended || e.phase == .cancelled) && e.momentumPhase == [] { scroller.reset(); return }
+        if e.momentumPhase == .ended || e.momentumPhase == .cancelled { scroller.reset(); return }
+        let n = scroller.consume(deltaY: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas, cellHeight: renderer.cell.height)
+        guard n != 0 else { return }
+        let count = min(abs(n), 20), p = place(e), c = renderer.cell
+        let allowMouse = choices.programsGetMouse && !e.modifierFlags.contains(.shift)
+        let allowAlt = choices.scrollFullScreen
+        let mods = Self.mods(e.modifierFlags)
+        // Single feed?.use lock acquisition per scroll step (eliminates up to 4 redundant queue.sync round-trips).
+        enum ScrollAction { case send(Data, Int), scrolled, noop }
+        let action: ScrollAction? = feed?.use { eng in
+            if allowMouse && eng.wantsMouse {
+                let b: MouseMove.Button = n > 0 ? .wheelUp : .wheelDown
+                let d = eng.encode(MouseMove(.press, b, column: p.column, row: p.row, mods: mods), cellWidth: Int(c.width.rounded()), cellHeight: Int(c.height.rounded()))
+                return d.isEmpty ? .noop : .send(d, count)
+            }
+            if allowAlt && eng.onAlternateScreen && eng.mode(.alternateScroll) {
+                let d = eng.encode(KeyPress(keyCode: n > 0 ? 126 : 125))
+                return d.isEmpty ? .noop : .send(d, count)
+            }
+            eng.scroll(.by(-n))
+            return .scrolled
+        }
+        switch action {
+        case .send(let d, let times): for _ in 0..<times { feed?.send(d) }
+        case .scrolled: refresh()
+        case .noop, nil: break
+        }
     }
     public override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
     public override func menu(for e: NSEvent) -> NSMenu? {

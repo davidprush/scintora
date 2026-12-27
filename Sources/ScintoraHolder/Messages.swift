@@ -43,6 +43,14 @@ public struct SessionStatus: Codable, Equatable, Sendable, Identifiable {
     /// The shell itself is in front and no program it started. Nil from a holder that is older than this.
     public var atPrompt: Bool?
     public init(info: SessionInfo, state: State) { self.info = info; self.state = state }
+    /// True when all UI-visible fields match (ignoring the high-frequency `written` byte counter).
+    public func sameDisplay(as other: SessionStatus) -> Bool {
+        info == other.info && state == other.state && holderPID == other.holderPID && childPID == other.childPID &&
+        program == other.program && folder == other.folder && title == other.title && size == other.size &&
+        restarts == other.restarts && viewers == other.viewers && helper == other.helper &&
+        protocolVersion == other.protocolVersion && restored == other.restored && placed == other.placed &&
+        atPrompt == other.atPrompt
+    }
 }
 public struct AgentAsk: Codable, Sendable {
     public enum What: String, Codable, Sendable { case hello, list, open, remove, rename, change, stop }

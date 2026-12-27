@@ -15,6 +15,23 @@ import ScintoraRender
     public enum HelperState: Equatable, Sendable { case starting, loginItem, direct, failed(String) }
 
     public var page = Page.terminal
+    public var chrome = ChromeState()
+    public var liveSidebarWidth: Double?
+    public var sidebarWidth: Double { liveSidebarWidth ?? settings.general.sidebarWidth }
+    public func previewSidebarWidth(_ w: Double) { liveSidebarWidth = GeneralSettings.clampSidebarWidth(w) }
+    public func commitSidebarWidth(_ w: Double) { let clamped = GeneralSettings.clampSidebarWidth(w); liveSidebarWidth = nil; if settings.general.sidebarWidth != clamped { settings.general.sidebarWidth = clamped } }
+    public func resetSidebarWidth() { liveSidebarWidth = nil; if settings.general.sidebarWidth != GeneralSettings.defaultSidebarWidth { settings.general.sidebarWidth = GeneralSettings.defaultSidebarWidth } }
+    public func toggleSidebar() { chrome.toggleSidebar() }
+    public func toggleTopBar() { chrome.toggleTopBar() }
+    public func toggleExpandTerminal() { chrome.toggleExpand() }
+    public func menuTitle(for c: AppCommand) -> String {
+        switch c {
+        case .toggleSidebar: chrome.showsSidebar ? "Hide Sessions Sidebar" : "Show Sessions Sidebar"
+        case .toggleTopBar: chrome.showsTopBar ? "Hide Top Bar" : "Show Top Bar"
+        case .toggleExpand: chrome.isExpanded ? "Restore Panes" : "Expand Terminal"
+        default: c.title
+        }
+    }
     public var section = SettingsSection.profiles
     public var profileTab = ProfileTab.text
     public var sought = ""
@@ -79,6 +96,9 @@ import ScintoraRender
     private var fontsFound = 0
     @ObservationIgnored private var fonts: [String: TerminalFont] = [:]
     @ObservationIgnored private var looked: [String: UInt64] = [:]
+    @ObservationIgnored private var writtenBytes: [String: UInt64] = [:]
+    @ObservationIgnored private var bgImages: [String: NSImage] = [:]
+    @ObservationIgnored private let saveQueue = DispatchQueue(label: "app.scintora.settings.save", qos: .utility)
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var unsaved = false
     private let store: SettingsStore, bundled: URL?
@@ -128,7 +148,36 @@ import ScintoraRender
     private var whole: ScintoraSettings { var s = settings; s.book = book; s.layout = layout; return s }
     /// Many changes in a row, such as from a slider, are written once.
     private func saveSoon() { guard !still else { return }; unsaved = true; saving?.cancel(); saving = Task { try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { saveNow() } } }
-    public func saveNow() { guard unsaved, !still else { return }; unsaved = false; do { try places.prepare(); try store.save(whole); if netChanged { netChanged = false; line?.send(.init(.settings)) } } catch { problem = "The settings could not be saved. \(error)" } }
+    /// Writes settings off the main thread on a serial background queue so UI never stalls on fsync.
+    public func saveNow() {
+        guard unsaved, !still else { return }; unsaved = false
+        let snap = whole, p = places, st = store, tellNet = netChanged; netChanged = false
+        if tellNet { line?.send(.init(.settings)) }
+        saveQueue.async { [weak self] in
+            do { try p.prepare(); try st.save(snap) }
+            catch { Task { @MainActor [weak self] in self?.problem = "The settings could not be saved. \(error)" } }
+        }
+    }
+    /// Synchronous flush used only during app termination.
+    public func saveSynchronously() {
+        saving?.cancel()
+        if unsaved, !still {
+            unsaved = false
+            let snap = whole, p = places, st = store, tellNet = netChanged; netChanged = false
+            if tellNet { line?.send(.init(.settings)) }
+            saveQueue.sync { do { try p.prepare(); try st.save(snap) } catch {} }
+        } else {
+            saveQueue.sync {}
+        }
+    }
+    func backgroundImage(at path: String) -> NSImage? {
+        guard !path.isEmpty else { return nil }
+        if let cached = bgImages[path] { return cached }
+        guard let img = NSImage(contentsOfFile: path) else { return nil }
+        if bgImages.count > 8 { bgImages.removeAll() }
+        bgImages[path] = img
+        return img
+    }
     public func backup() throws -> Data { var s = settings; s.book = nil; s.layout = nil; return try SettingsStore.data(s) }
     public func restore(_ d: Data) -> Bool { guard let s = SettingsStore.restore(d, over: whole) else { return false }; settings = s; if !settings.profiles.contains(where: { $0.id == editing }) { editing = settings.defaultProfile }; return true }
 
@@ -181,7 +230,7 @@ import ScintoraRender
     }
     /// A click in a pane chooses its session.
     func focused(_ id: String) { if book.chosen != id, layout?.sessions.contains(id) == true { book.chosen = id }; seen(id) }
-    private func seen(_ id: String) { rang.remove(id); news.remove(id); looked[id] = status[id]?.written; badge() }
+    private func seen(_ id: String) { rang.remove(id); news.remove(id); looked[id] = writtenBytes[id] ?? status[id]?.written; badge() }
     /// Keeps a live copy of exactly those sessions that are on screen.
     func connectShown() {
         let shown = Set(layout?.sessions ?? []); for (id, m) in mirrors where !shown.contains(id) { m.close(); mirrors[id] = nil; feeds[id] = nil }
@@ -226,7 +275,21 @@ import ScintoraRender
     private func hear(_ id: String, _ view: Bool, _ e: SessionMirror.Event) {
         switch e {
         case .changed: if view { tries[id] = nil; terminals.object(forKey: id as NSString)?.refresh(); follow(id) }
-        case .status(let plain): let s = AppModel.far(plain, SessionBook.parts(id).mac); if !view, book.group(of: id) != nil, status[id] != s { tries[id] = nil; let on = isSeen(id); if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }; if on || looked[id] == nil { looked[id] = s.written }; let was = status[id]; status[id] = s; remember(s); follow(id); if was?.placed != s.placed || was?.folder != s.folder { prompts[id]?.again() } }
+        case .status(let plain):
+            let s = AppModel.far(plain, SessionBook.parts(id).mac)
+            if !view, book.group(of: id) != nil {
+                tries[id] = nil
+                writtenBytes[id] = s.written
+                let on = isSeen(id)
+                if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }
+                if on || looked[id] == nil { looked[id] = s.written }
+                let was = status[id]
+                // Only mutate @Observable status[id] when UI-visible metadata changed (ignores high-frequency written byte counter).
+                if was == nil || !s.sameDisplay(as: was!) {
+                    status[id] = s; remember(s); follow(id)
+                    if was?.placed != s.placed || was?.folder != s.folder { prompts[id]?.again() }
+                }
+            }
         case .bell: if !view { ring(id) }
         case .draft(let d): if view { take(d, id) }
         case .closed: if view, mirrors[id]?.isAlive == false { mirrors[id] = nil; feeds[id] = nil; again(id, true) } else if !view, watchers[id]?.isAlive == false { watchers[id] = nil; again(id, false) }
@@ -304,7 +367,7 @@ import ScintoraRender
         case .interrupt: interrupt(); case .clear: clear(); case .resetDisplay: resetDisplay(); case .restart: book.chosen.map { propose(.restart($0)) }; case .delete: book.chosen.map { propose(.delete($0)) }
         case .find: page = .terminal; finding = true; case .findNext: findAgain(back: false); case .findPrevious: findAgain(back: true)
         case .splitRight: split(down: false); case .splitDown: split(down: true); case .closePane: closePane(); case .nextPane: stepPane(1); case .previousPane: stepPane(-1)
-        case .nextSession: step(1); case .previousSession: step(-1); case .bigger: resize(1); case .smaller: resize(-1); case .usualSize: resize(0); case .settings: page = .settings
+        case .nextSession: step(1); case .previousSession: step(-1); case .toggleSidebar: toggleSidebar(); case .toggleTopBar: toggleTopBar(); case .toggleExpand: toggleExpandTerminal(); case .bigger: resize(1); case .smaller: resize(-1); case .usualSize: resize(0); case .settings: page = .settings
         case .copy, .paste, .selectAll, .closeWindow: break // AppKit sends these to whatever has the focus
         }
     }

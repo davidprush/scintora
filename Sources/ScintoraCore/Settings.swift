@@ -70,11 +70,16 @@ public struct Profile: Codable, Equatable, Identifiable, Sendable {
 }
 public enum StartChoice: String, Codable, CaseIterable, Sendable { case last, new, group; public var title: String { switch self { case .last: "The session used last"; case .new: "A new session"; case .group: "A group of sessions" } } }
 public struct GeneralSettings: Codable, Equatable, Sendable {
+    public static let defaultSidebarWidth = 240.0, minSidebarWidth = 170.0, maxSidebarWidth = 380.0
+    public static func clampSidebarWidth(_ w: Double) -> Double {
+        w.isFinite ? min(maxSidebarWidth, max(minSidebarWidth, w.rounded())) : defaultSidebarWidth
+    }
     public var theme = ThemeChoice.system
     public var start = StartChoice.last, startGroup = ""
     /// Empty is the account's own login shell.
     public var shell = ""
     public var sameProfile = false, numberKeys = true, dimPanes = true
+    public var sidebarWidth = GeneralSettings.defaultSidebarWidth
     public init() {}
 }
 public enum RecoveryChoice: String, Codable, CaseIterable, Sendable { case safe, textOnly, all
@@ -137,7 +142,7 @@ public struct ScintoraSettings: Codable, Equatable, Sendable {
     var tidy: ScintoraSettings {
         var s = self; s.schema = Self.current; var seen = Set<String>(); s.profiles = profiles.map(\.tidy).filter { seen.insert($0.id).inserted }; if s.profiles.isEmpty { s.profiles = [Profile()] }
         if !s.profiles.contains(where: { $0.id == s.defaultProfile }) { s.defaultProfile = s.profiles[0].id }
-        s.recovery.programs = recovery.programs.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains("/") && !$0.contains(" ") }; s.recovery.rows = recovery.rows.map { max(0, $0) }; return s
+        s.general.sidebarWidth = GeneralSettings.clampSidebarWidth(general.sidebarWidth); s.recovery.programs = recovery.programs.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains("/") && !$0.contains(" ") }; s.recovery.rows = recovery.rows.map { max(0, $0) }; return s
     }
 }
 

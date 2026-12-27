@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 — 2026-12-27
+
+### Added
+- **Resizable Sessions Sidebar:** Drag the sidebar border smoothly with `NSCursor.resizeLeftRight` hover feedback, clamped between `170–380 pt` (default `240 pt`), persisted in `ScintoraSettings` (also adjustable via **Settings › Window & Splits**), and double-click the divider to reset to default width.
+- **Quick Chrome Toggles & Expand Terminal:** Added **Toggle Sessions Sidebar** (`⌥⌘S`), **Toggle Top Bar** (`⌥⌘T`), and **Expand Terminal / Restore Panes** (`⌥⌘E`) buttons in the terminal action bar and dynamic items in the **View** menu.
+- **High-Precision Scroll Accumulator:** Added `ScrollAccumulator` with smooth fractional trackpad delta accumulation (`hasPreciseScrollingDeltas`), discrete wheel support, instant direction-reversal reset, and clean gesture/momentum phase handling.
+
+### Performance & Responsiveness
+- **Off-main-thread settings persistence:** Moved `SettingsStore` atomic `fsync` saves to a dedicated serial background queue so clicking sessions, resizing panes, and adjusting sliders never stall the main thread.
+- **Eliminated PTY status SwiftUI redraw churn:** Filtered high-frequency `SessionStatus.written` byte-counter ticks out of `@Observable` `AppModel.status` mutations so active terminal output only dirties the Metal canvas.
+- **Non-blocking mode tracking & single-lock scroll path:** Cached alternate-screen and bracketed-paste modes on `SessionMirror` to eliminate `queue.sync` main-thread stalls during output bursts, and collapsed `scrollWheel` from up to 4 `feed?.use` acquisitions into 1.
+- **Backdrop blur & image caching:** Guarded `NSVisualEffectView` (`Glass`) property updates to avoid WindowServer blur-cache invalidations, cached background `NSImage` instances off `SessionCard.body`, and moved Keychain runner lookups off the main thread.
+
 ## 1.0.0
 
 First complete standalone macOS Apple Silicon release.

@@ -23,7 +23,7 @@ import ScintoraHolder
     /// Nobody can compare digits without a window.
     public func windowWillClose(_ n: Notification) { if model.pairing { model.closePairing() } }
     public func application(_ application: NSApplication, open urls: [URL]) { open(); for u in urls { _ = model.handle(url: u) } }
-    public func applicationWillTerminate(_ n: Notification) { model.stopBridge(); model.saveNow(); model.stopModels() }
+    public func applicationWillTerminate(_ n: Notification) { model.stopBridge(); model.saveSynchronously(); model.stopModels() }
     public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
     public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
     public func windowDidResignKey(_ n: Notification) { model.inFront = false }
@@ -45,12 +45,12 @@ import ScintoraHolder
         _ = menu("Scintora", [theirs("About Scintora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), mine(.settings), line(), theirs("Hide Scintora", #selector(NSApplication.hide(_:)), "h"), theirs("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(), theirs("Quit Scintora", #selector(NSApplication.terminate(_:)), "q")])
         _ = menu("Session", [mine(.newSession), mine(.newPrivate), mine(.newGroup), mine(.rename), line(), mine(.ask), mine(.interrupt), mine(.clear), mine(.resetDisplay), line(), mine(.restart), mine(.delete), line(), keyed(.closeWindow, theirs("Close Window", #selector(NSWindow.performClose(_:))))])
         _ = menu("Edit", [theirs("Undo", Selector(("undo:")), "z"), theirs("Redo", Selector(("redo:")), "z", [.command, .shift]), theirs("Cut", #selector(NSText.cut(_:)), "x"), keyed(.copy, theirs("Copy", #selector(NSText.copy(_:)))), keyed(.paste, theirs("Paste", #selector(NSText.paste(_:)))), keyed(.selectAll, theirs("Select All", #selector(NSText.selectAll(_:)))), line(), mine(.find), mine(.findNext), mine(.findPrevious)])
-        _ = menu("View", [mine(.splitRight), mine(.splitDown), mine(.closePane), mine(.nextPane), mine(.previousPane), line(), mine(.bigger), mine(.smaller), mine(.usualSize), line(), theirs("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+        _ = menu("View", [mine(.toggleSidebar), mine(.toggleTopBar), mine(.toggleExpand), line(), mine(.splitRight), mine(.splitDown), mine(.closePane), mine(.nextPane), mine(.previousPane), line(), mine(.bigger), mine(.smaller), mine(.usualSize), line(), theirs("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
         NSApp.windowsMenu = menu("Window", [theirs("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), theirs("Zoom", #selector(NSWindow.performZoom(_:))), line(), mine(.nextSession), mine(.previousSession)] + (model.settings.general.numberKeys ? (1...9).map { let i = NSMenuItem(title: "Session \($0)", action: #selector(go(_:)), keyEquivalent: "\($0)"); i.target = self; i.tag = $0 - 1; return i } : []))
         return bar
     }
     private func command(_ i: NSMenuItem) -> AppCommand? { (i.representedObject as? String).flatMap(AppCommand.init) }
-    public func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(go(_:)) { return i.tag < model.book.count }; return command(i).map(model.can) ?? true }
+    public func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(go(_:)) { return i.tag < model.book.count }; if let c = command(i) { i.title = model.menuTitle(for: c); return model.can(c) }; return true }
     @objc private func run(_ i: NSMenuItem) { guard let c = command(i) else { return }; open(); model.run(c) }
     @objc private func go(_ i: NSMenuItem) { open(); model.choose(number: i.tag) }
 }

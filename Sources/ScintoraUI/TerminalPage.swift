@@ -23,6 +23,16 @@ struct TerminalStrip: View {
             Button("Reset Display") { model.resetDisplay() }.help("Put a garbled screen right. Nothing is ended.").disabled(model.feed == nil || !near)
             Button { model.split(down: false) } label: { Image(systemName: "rectangle.split.2x1") }.help("Open a new session beside this one").accessibilityLabel("Split right").disabled(model.feed == nil)
             Button("Restart…") { if let s { model.propose(.restart(s.id)) } }.help("End the program and start a new shell").disabled(!near)
+            t.line.frame(width: t.hair, height: 16).padding(.horizontal, 1)
+            Button { model.toggleSidebar() } label: { Image(systemName: "sidebar.left") }
+                .help(model.chrome.showsSidebar ? "Hide Sessions Sidebar (⌥⌘S)" : "Show Sessions Sidebar (⌥⌘S)")
+                .accessibilityLabel(model.chrome.showsSidebar ? "Hide Sessions Sidebar" : "Show Sessions Sidebar")
+            Button { model.toggleTopBar() } label: { Image(systemName: "menubar.rectangle") }
+                .help(model.chrome.showsTopBar ? "Hide Top Bar (⌥⌘T)" : "Show Top Bar (⌥⌘T)")
+                .accessibilityLabel(model.chrome.showsTopBar ? "Hide Top Bar" : "Show Top Bar")
+            Button { model.toggleExpandTerminal() } label: { Image(systemName: model.chrome.isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") }
+                .help(model.chrome.isExpanded ? "Restore Panes (⌥⌘E)" : "Expand Terminal (⌥⌘E)")
+                .accessibilityLabel(model.chrome.isExpanded ? "Restore Panes" : "Expand Terminal")
         }.buttonStyle(Push())
     }
 }
@@ -80,7 +90,7 @@ struct SessionCard: View {
                 .font(.system(size: 10.5, design: t.native ? .default : .monospaced)).foregroundStyle(Color(hex: t.muted)).padding(.horizontal, 11).frame(height: 27)
         }.background { ZStack {
             if through { if p.blur || !p.image.isEmpty { Glass(material: .underWindowBackground, dark: t.dark, awake: awake) } else { Color(hex: t.window) } }
-            if !p.image.isEmpty, let i = NSImage(contentsOfFile: p.image) { GeometryReader { g in Image(nsImage: i).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() } }
+            if !p.image.isEmpty, let i = model.backgroundImage(at: p.image) { GeometryReader { g in Image(nsImage: i).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() } }
             // The terminal draws its own background, so only the bars around it are coloured here.
             VStack(spacing: 0) { back.opacity(through ? solid : 1).frame(height: many ? 27 : 0); if through { Color.clear } else { back }; back.opacity(through ? solid : 1).frame(height: low) }
         } }.clipShape(shape).overlay(shape.strokeBorder(many && on ? Color(hex: t.accent).opacity(t.native ? 0.55 : 1) : t.line, lineWidth: many && on ? 1 : t.hair)).overlay { if !t.native { Corners().fill(Color(hex: t.accent)).allowsHitTesting(false) } }.accessibilityElement(children: .contain)
@@ -123,18 +133,21 @@ struct Sidebar: View {
     @State private var name = ""
     private var off: Bool { if case .failed = model.helper { true } else { model.helper == .starting } }
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let narrow = model.sidebarWidth < 210
+        return VStack(alignment: .leading, spacing: 0) {
             Text("SESSIONS · \(model.book.count)").font(t.label(10.5)).foregroundStyle(Color(hex: t.muted)).padding(.horizontal, 2).padding(.bottom, 9).accessibilityAddTraits(.isHeader)
             ScrollView { VStack(alignment: .leading, spacing: 6) { ForEach(model.book.groups) { g in group(g) } }.frame(maxWidth: .infinity, alignment: .leading) }.scrollIndicators(.automatic)
-            HStack(spacing: 7) {
-                Button("+ Session") { model.new() }.help("Start a new session"); Button("+ Group") { model.newGroup(on: model.book.chosen.flatMap { model.book.group(of: $0)?.host } ?? SessionBook.here) }.help("Make a group to drag sessions into"); Spacer(minLength: 0)
+            HStack(spacing: narrow ? 4 : 7) {
+                Button(narrow ? "+ New" : "+ Session") { model.new() }.help("Start a new session").lineLimit(1)
+                Button(narrow ? "+ Grp" : "+ Group") { model.newGroup(on: model.book.chosen.flatMap { model.book.group(of: $0)?.host } ?? SessionBook.here) }.help("Make a group to drag sessions into").lineLimit(1)
+                Spacer(minLength: 0)
                 Menu { if let c = model.book.chosen, let g = model.book.group(of: c) { actions(c, g) } } label: { Image(systemName: "ellipsis") }.menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(model.chosen == nil).help("Rename, move, restart or delete the chosen session").accessibilityLabel("Chosen session")
             }.buttonStyle(Push()).padding(.vertical, 10).disabled(off)
             VStack(alignment: .leading, spacing: 6) {
                 Text("REVIEW & SAFETY").font(t.label(10)).foregroundStyle(Color(hex: t.text2))
                 Text("What a model writes is put in the prompt bar. Nothing runs until you press Return. Sessions stay on when Scintora quits.").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 5) { Chip("local PTY", t.good); if model.macs > 0 { Chip("encrypted links", t.cyan) } else { Chip(model.settings.recovery.saves ? "text saved" : "text not saved", t.accent) } }
-            }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(t.native ? AnyShapeStyle(t.track) : AnyShapeStyle(Color(hex: t.card)), in: RoundedRectangle(cornerRadius: t.control)).overlay(RoundedRectangle(cornerRadius: t.control).strokeBorder(t.line, lineWidth: t.hair))
+            }.padding(10).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).background(t.native ? AnyShapeStyle(t.track) : AnyShapeStyle(Color(hex: t.card)), in: RoundedRectangle(cornerRadius: t.control)).overlay(RoundedRectangle(cornerRadius: t.control).strokeBorder(t.line, lineWidth: t.hair))
         }
     }
     private func field(_ id: String, _ now: String) -> some View { TextField("Name", text: $name).textFieldStyle(.plain).focused($naming).onSubmit { model.rename(id, name) }.onExitCommand { model.renaming = nil }.onAppear { name = now; naming = true }.onChange(of: naming) { if !naming, model.renaming == id { model.rename(id, name) } } }

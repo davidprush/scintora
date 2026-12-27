@@ -8,16 +8,40 @@ public struct MainView: View {
     public var body: some View {
         let t = model.theme
         VStack(spacing: 0) {
-            VStack(spacing: 0) { Text("Scintora — \(model.page.rawValue)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: t.text2)).frame(maxWidth: .infinity).frame(height: 31); header }.background(Backing(.bar))
+            if model.chrome.showsTopBar || model.page != .terminal {
+                VStack(spacing: 0) { Text("Scintora — \(model.page.rawValue)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(hex: t.text2)).frame(maxWidth: .infinity).frame(height: 31); header }.background(Backing(.bar))
+            }
             HStack(spacing: 0) {
-                if model.page != .macs { Group { if model.page == .terminal { Sidebar(model: model) } else { SettingsSide(model: model) } }.padding(.horizontal, 12).padding(.vertical, 11).frame(width: 249).frame(maxHeight: .infinity, alignment: .top).background(Backing(.side)); t.line.frame(width: t.hair) }
+                if model.page == .terminal, model.chrome.showsSidebar {
+                    Sidebar(model: model)
+                        .padding(.horizontal, 12)
+                        .padding(.top, model.chrome.showsTopBar ? 11 : 32)
+                        .padding(.bottom, 11)
+                        .frame(width: model.sidebarWidth)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(Backing(.side))
+                    SidebarDivider(model: model)
+                } else if model.page == .settings {
+                    SettingsSide(model: model)
+                        .padding(.horizontal, 12).padding(.vertical, 11)
+                        .frame(width: 240).frame(maxHeight: .infinity, alignment: .top)
+                        .background(Backing(.side))
+                    t.line.frame(width: t.hair)
+                }
                 VStack(spacing: 0) {
-                    if model.page != .macs { Group { if model.page == .terminal { TerminalStrip(model: model) } else { SettingsStrip(model: model) } }.padding(.horizontal, 13).frame(height: 41); t.line.frame(height: t.hair) }
+                    if model.page != .macs {
+                        Group { if model.page == .terminal { TerminalStrip(model: model) } else { SettingsStrip(model: model) } }
+                            .padding(.leading, (model.page == .terminal && !model.chrome.showsTopBar && !model.chrome.showsSidebar) ? 80 : 13)
+                            .padding(.trailing, 13)
+                            .frame(height: 41)
+                        t.line.frame(height: t.hair)
+                    }
                     Group { switch model.page { case .terminal: TerminalPage(model: model); case .macs: MacsPage(model: model); case .settings: SettingsPage(model: model) } }.padding(.horizontal, 13).padding(.vertical, 12).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             bottom
         }
+        .animation(.easeInOut(duration: 0.16), value: model.chrome)
         .background(Backing(.window)).background(WindowLook(dark: t.dark))
         .overlay { if model.pairing { PairSheet(model: model) } }.environment(\.look, t).environment(\.awake, model.still).environment(\.colorScheme, t.dark ? .dark : .light).tint(Color(hex: t.accent)).ignoresSafeArea().transformEnvironment(\.controlActiveState) { if model.still { $0 = .key } }
         .alert(model.question.map { model.words($0).title } ?? "", isPresented: Binding { model.question != nil } set: { if !$0 { model.question = nil } }, presenting: model.question) { q in
@@ -59,5 +83,54 @@ public struct MainView: View {
             if !model.net.macs.isEmpty { item("MACS", "\(model.macs) of \(model.net.macs.count) connected") }
             item("PROFILE", p.name); item("FONT", "\(f.name) \(f.size.formatted()) pt"); item("MODEL", model.modelWords); Spacer(); item("THEME", model.settings.general.theme == .system ? "System · macOS \(model.macIsDark ? "dark" : "light")" : model.theme.name)
         }.padding(.horizontal, 14).frame(height: 29).background(Backing(.bar)).overlay(alignment: .top) { t.line.frame(height: t.hair) }
+    }
+}
+
+/// Crisp 1 pt vertical sidebar divider with a comfortable 8 pt hit target, NSCursor.resizeLeftRight on hover,
+/// smooth clamped dragging (170–380 pt), and double-click to reset to the default width.
+private struct SidebarDivider: View {
+    let model: AppModel
+    @Environment(\.look) private var t
+    @State private var dragStart: Double?
+    @State private var hovered = false
+
+    var body: some View {
+        ZStack {
+            t.line.frame(width: hovered || dragStart != nil ? max(t.hair, 1.5) : t.hair)
+                .overlay(hovered || dragStart != nil ? Color(hex: t.accent).opacity(0.55) : .clear)
+        }
+        .frame(width: t.hair)
+        .overlay {
+            ZStack {
+                Color.clear
+                ResizeCursorView()
+            }
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
+            .onHover { on in
+                hovered = on
+                if on { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onTapGesture(count: 2) {
+                model.resetSidebarWidth()
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { d in
+                        let base = dragStart ?? model.sidebarWidth
+                        if dragStart == nil { dragStart = base }
+                        model.previewSidebarWidth(base + d.translation.width)
+                    }
+                    .onEnded { d in
+                        let base = dragStart ?? model.sidebarWidth
+                        dragStart = nil
+                        model.commitSidebarWidth(base + d.translation.width)
+                    }
+            )
+            .accessibilityLabel("Resize Sessions Sidebar")
+            .help("Drag to resize Sessions sidebar. Double-click to reset.")
+        }
+        .zIndex(10)
     }
 }

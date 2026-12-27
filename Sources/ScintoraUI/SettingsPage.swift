@@ -12,7 +12,7 @@ public enum ProfileTab: String, CaseIterable, Sendable { case text = "Text", win
 /// What the search finds: the words of a setting and where it is.
 struct Place: Identifiable { let words: String, also: String, section: SettingsSection, tab: ProfileTab?; var id: String { words }
     init(_ w: String, _ s: SettingsSection, _ t: ProfileTab? = nil, _ also: String = "") { words = w; section = s; tab = t; self.also = also }
-    static let all: [Place] = [Place("Theme", .general, nil, "dark light huddy slate system appearance"), Place("When Scintora opens", .general, nil, "startup session group"), Place("New sessions use", .general, nil, "profile"), Place("Settings backup", .general, nil, "export import json"),
+    static let all: [Place] = [Place("Theme", .general, nil, "dark light huddy slate system appearance"), Place("Sessions sidebar width", .window, nil, "sidebar resize pane expand top bar"), Place("When Scintora opens", .general, nil, "startup session group"), Place("New sessions use", .general, nil, "profile"), Place("Settings backup", .general, nil, "export import json"),
         Place("Font and size", .profiles, .text, "nerd typeface"), Place("Ligatures", .profiles, .text), Place("Line height and letter spacing", .profiles, .text), Place("Cursor shape and blinking", .profiles, .text, "block bar underline"), Place("Colors", .profiles, .text, "ansi background foreground selection text bold palette"), Place("Bright colors for bold text", .profiles, .text), Place("Minimum contrast", .profiles, .text, "readable dim"),
         Place("Background opacity and blur", .profiles, .window, "transparent translucent image picture"), Place("Padding", .profiles, .window, "margin"), Place("Columns and rows", .profiles, .window, "size"), Place("Titles", .profiles, .tab, "tab name path folder activity"), Place("Startup command", .profiles, .shell), Place("Starting folder", .profiles, .shell, "working directory home"), Place("Environment", .profiles, .shell, "variables env"), Place("When the shell exits", .profiles, .shell, "close"), Place("Ask before ending", .profiles, .shell, "confirm"),
         Place("Option as Meta", .profiles, .keyboard, "alt esc"), Place("Keys that send text", .profiles, .keyboard, "escape map function"), Place("Copy on select", .profiles, .keyboard, "mouse clipboard"), Place("Mouse reporting", .profiles, .keyboard, "programs vim tmux"), Place("TERM type", .profiles, .advanced, "terminfo xterm"), Place("Delete sends Control-H", .profiles, .advanced), Place("Language variables", .profiles, .advanced, "locale lang"),
@@ -189,6 +189,14 @@ struct SettingsPage: View {
 
     @ViewBuilder private var window: some View {
         Panel("Splits") { Switch("Dim panes that are not in use", "", $model.settings.general.dimPanes); Row("Split the window", "The new session starts beside or below the chosen one.") { HStack(spacing: 6) { Button("Right") { model.split(down: false) }; Button("Down") { model.split(down: true) } }.buttonStyle(Push()).disabled(model.feed == nil) } }
+        Panel("Sidebar") {
+            Row("Sessions sidebar width", "Drag the divider or double-click it to reset. (\(Int(model.settings.general.sidebarWidth)) pt)") {
+                HStack(spacing: 8) {
+                    Slider(value: $model.settings.general.sidebarWidth, in: GeneralSettings.minSidebarWidth...GeneralSettings.maxSidebarWidth, step: 1).frame(width: 140)
+                    Button("Reset") { model.resetSidebarWidth() }.buttonStyle(Push()).disabled(model.settings.general.sidebarWidth == GeneralSettings.defaultSidebarWidth)
+                }
+            }
+        }
         Panel("Switching") { Switch("⌘1–9 go to a session", "In the order of the list at the side.", $model.settings.general.numberKeys) }
         Panel("Look") { Row("Opacity, blur, picture, padding and size", "They belong to a profile.") { Button("Open Profiles → Window") { model.section = .profiles; model.profileTab = .window }.buttonStyle(Push()) }; Row("Titles", "They belong to a profile.") { Button("Open Profiles → Titles") { model.section = .profiles; model.profileTab = .tab }.buttonStyle(Push()) } }
     }

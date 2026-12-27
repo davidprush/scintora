@@ -9,6 +9,11 @@ public final class SessionMirror: @unchecked Sendable {
     private let queue: DispatchQueue, wire: Wire, view: Bool, scrollback: Int, onEvent: @Sendable (Event) -> Void
     private var engine: GhosttyEngine?, colors: TerminalColors, next: UInt64 = 0, current: SessionStatus?, held = false
     private var alive = true, isMute = false, look: Look?
+    private let modeLock = NSLock()
+    private var _modes: (onAlternateScreen: Bool, bracketedPaste: Bool)?
+    /// Non-blocking snapshot of alternate-screen and bracketed-paste modes, updated on the mirror queue.
+    public var cachedModes: (onAlternateScreen: Bool, bracketedPaste: Bool)? { modeLock.withLock { _modes } }
+    private func syncModes() { let m = engine.map { ($0.onAlternateScreen, $0.mode(.bracketedPaste)) }; modeLock.withLock { _modes = m } }
     /// How this window shows the session. It is given again to every new copy of the screen.
     public struct Look: Equatable, Sendable { public var engine = EngineLook(), cursor = CursorChoice.block, blinks = false, scrollback: Int? = 100_000; public init() {} }
 
@@ -36,13 +41,13 @@ public final class SessionMirror: @unchecked Sendable {
                     guard let n = body.number(at: 0), body.count >= 8 + Int(n) else { return }; let s = try JSONDecoder().decode(GridSize.self, from: Data(body.dropFirst(8).prefix(Int(n))))
                     let e = try GhosttyEngine(columns: s.columns, rows: s.rows, scrollback: scrollback, colors: colors); e.write(Data(body.dropFirst(8 + Int(n)))); engine = e
                 }
-                dress(); next = at; onEvent(.changed)
+                dress(); syncModes(); next = at; onEvent(.changed)
             } catch { engine = nil; onEvent(.closed); wire.close() }
         case .output:
             guard let at = d.number(at: 0), let e = engine else { return }
             guard at == next else { engine = nil; wire.send(.again); return } // something was missed, so ask for the whole screen
-            e.write(Data(d.dropFirst(8))); next = at + UInt64(d.count - 8); if !e.mode(.synchronized) { onEvent(.changed) } else if !held { held = true; queue.asyncAfter(deadline: .now() + 0.15) { self.held = false; self.onEvent(.changed) } }
-        case .resized: if let s = try? JSONDecoder().decode(GridSize.self, from: d) { engine?.resize(columns: s.columns, rows: s.rows, cellWidth: s.cellWidth, cellHeight: s.cellHeight); onEvent(.changed) }
+            e.write(Data(d.dropFirst(8))); syncModes(); next = at + UInt64(d.count - 8); if !e.mode(.synchronized) { onEvent(.changed) } else if !held { held = true; queue.asyncAfter(deadline: .now() + 0.15) { self.held = false; self.onEvent(.changed) } }
+        case .resized: if let s = try? JSONDecoder().decode(GridSize.self, from: d) { engine?.resize(columns: s.columns, rows: s.rows, cellWidth: s.cellWidth, cellHeight: s.cellHeight); syncModes(); onEvent(.changed) }
         case .bell: onEvent(.bell)
         case .drafted: if let x = try? JSONDecoder().decode(Draft.self, from: d) { onEvent(.draft(x)) }
         default: break

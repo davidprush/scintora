@@ -7,7 +7,22 @@ import ScintoraCore
 struct Glass: NSViewRepresentable {
     let material: NSVisualEffectView.Material, dark: Bool, awake: Bool
     func makeNSView(context: Context) -> NSVisualEffectView { let v = NSVisualEffectView(); v.blendingMode = .behindWindow; updateNSView(v, context: context); return v }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material; v.state = awake ? .active : .followsWindowActiveState; v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        if v.material != material { v.material = material }
+        let wantState: NSVisualEffectView.State = awake ? .active : .followsWindowActiveState
+        if v.state != wantState { v.state = wantState }
+        let wantName: NSAppearance.Name = dark ? .darkAqua : .aqua
+        if v.appearance?.name != wantName { v.appearance = NSAppearance(named: wantName) }
+    }
+}
+/// Sets NSCursor.resizeLeftRight cleanly over the sidebar resize hit strip.
+struct ResizeCursorView: NSViewRepresentable {
+    final class CursorView: NSView {
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> CursorView { CursorView() }
+    func updateNSView(_ v: CursorView, context: Context) {}
 }
 enum Surface { case window, bar, side, panel }
 extension Theme {
@@ -35,7 +50,7 @@ struct Backing: View {
 /// Gives the window itself the theme's appearance, so its buttons and menus match.
 struct WindowLook: NSViewRepresentable {
     let dark: Bool
-    final class Probe: NSView { var dark = true { didSet { apply() } }; override func viewDidMoveToWindow() { apply() }; func apply() { window?.appearance = NSAppearance(named: dark ? .darkAqua : .aqua) } }
+    final class Probe: NSView { var dark = true { didSet { apply() } }; override func viewDidMoveToWindow() { apply() }; func apply() { let want: NSAppearance.Name = dark ? .darkAqua : .aqua; if window?.appearance?.name != want { window?.appearance = NSAppearance(named: want) } } }
     func makeNSView(context: Context) -> Probe { let v = Probe(); v.dark = dark; return v }
     func updateNSView(_ v: Probe, context: Context) { if v.dark != dark { v.dark = dark } }
 }

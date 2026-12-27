@@ -180,6 +180,11 @@ for (i, c) in [ThemeChoice.dark, .light, .huddy, .slate].enumerated() {
         for s in SettingsSection.allCases where ![.profiles, .restore, .keyboard].contains(s) { try take(n + "-settings-" + s.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")) { let m = try s == .macs ? macs(c, .settings) : model(c, .settings); m.section = s; return m } }
         for t in ProfileTab.allCases where t != .text { try take(n + "-profile-" + t.rawValue.lowercased()) { let m = try model(c, .settings); m.profileTab = t; return m } }
         try take(n + "-back-after-restart") { let m = try model(c); m.status["demo1"]?.restored = .now; m.status["demo1"]?.placed = "git commit -m \"Ready\""; return m }
+        try take(n + "-sidebar-wide") { let m = try model(c); m.commitSidebarWidth(340); return m }
+        try take(n + "-sidebar-narrow") { let m = try model(c); m.commitSidebarWidth(180); return m }
+        try take(n + "-sidebar-hidden") { let m = try model(c); m.toggleSidebar(); return m }
+        try take(n + "-topbar-hidden") { let m = try model(c); m.toggleTopBar(); return m }
+        try take(n + "-expand-terminal") { let m = try model(c); m.toggleExpandTerminal(); return m }
         try take(n + "-blur-terminal", bold: true, edge: 60) { try model(c) }; try take(n + "-blur-settings", bold: true, edge: 60) { try model(c, .settings) }
         try take(n + "-blur-clear-terminal", bold: true, edge: 60) { try model(c) { $0.profiles[0].opacity = 0.72 } }
     }

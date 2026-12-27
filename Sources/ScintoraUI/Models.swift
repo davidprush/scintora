@@ -14,11 +14,18 @@ extension AppModel: PromptDesk {
 
     // MARK: Looking for models
 
-    var search: Discovery.Choices { let a = settings.ai; var c = Discovery.Choices(); c.off = a.noModelsHere; c.addresses = a.addresses; c.folders = a.folders; for r in a.keyed { c.keys[r] = KeyChest.read(r) }; return c }
-    /// Reads lists and folders. It loads no model and starts no runner.
+    /// Reads lists and folders off the main thread (including Keychain lookups). It loads no model and starts no runner.
     public func lookForModels() {
-        guard !still else { return }; let c = search, h = host, n = settings.ai.noModelsHere; isLooking = true; lookAgain?.cancel()
-        lookAgain = Task { await h.allow(!n); let r = await Discovery().look(c); guard !Task.isCancelled else { return }; reports = r; isLooking = false; lookedAt = .now }
+        guard !still else { return }; let a = settings.ai, h = host; isLooking = true; lookAgain?.cancel()
+        lookAgain = Task {
+            let c = await Task.detached(priority: .utility) {
+                var c = Discovery.Choices(); c.off = a.noModelsHere; c.addresses = a.addresses; c.folders = a.folders
+                for r in a.keyed { c.keys[r] = KeyChest.read(r) }
+                return c
+            }.value
+            guard !Task.isCancelled else { return }
+            await h.allow(!a.noModelsHere); let r = await Discovery().look(c); guard !Task.isCancelled else { return }; reports = r; isLooking = false; lookedAt = .now
+        }
     }
     /// Read again now and then, because programs are installed while the app is open.
     func learnCommands() {
@@ -84,7 +91,7 @@ extension AppModel: PromptDesk {
     public func raw(_ s: String, to id: String) { terminals.object(forKey: id as NSString)?.type(s) ?? feeds[id]?.send(Data(s.utf8)) }
     /// Decides whether the line in the bar can be run now. Shells that take pastes as text say so exactly while they wait.
     func follow(_ id: String, force: Bool = false) {
-        guard !still || force, let s = status[id] else { return }; let p = prompt(for: id), modes = feeds[id]?.use { ($0.onAlternateScreen, $0.mode(.bracketedPaste)) }
+        guard !still || force, let s = status[id] else { return }; let p = prompt(for: id), modes = mirror(id)?.cachedModes ?? feeds[id]?.use { ($0.onAlternateScreen, $0.mode(.bracketedPaste)) }
         let shell = s.atPrompt ?? Self.shells.contains(s.program), (whole, pastes) = modes ?? (false, false); if pastes, shell { p.knowsPaste = true }
         let ready = modes != nil && s.state == .running && !isQuiet(id) && shell && !whole && (p.knowsPaste ? pastes : Date.now.timeIntervalSince(p.sentAt) > 0.6)
         if p.isAway != whole { p.isAway = whole }; guard ready != p.isReady else { if whole { hand(id, toShell: true) }; return }; p.isReady = ready
