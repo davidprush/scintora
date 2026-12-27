@@ -16,29 +16,75 @@ struct Chip: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: t.native ? 10 : 3) }
 }
 struct Push: ButtonStyle {
-    @Environment(\.look) private var t; @Environment(\.isEnabled) private var on; var strong = false, bad = false
+    @Environment(\.look) private var t; @Environment(\.isEnabled) private var on; var strong = false, bad = false, wide = false
     func makeBody(configuration c: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: t.control)
-        c.label.font(.system(size: 11.5, weight: .semibold, design: t.native ? .default : .monospaced)).lineLimit(1).fixedSize().foregroundStyle(Color(hex: strong ? t.onPrimary : bad ? t.bad : t.text)).padding(.horizontal, 11).frame(height: 24)
-            .background(Color(hex: strong ? t.primary : t.card), in: shape).overlay(shape.strokeBorder(strong ? .clear : t.line, lineWidth: t.hair)).opacity(on ? c.isPressed ? 0.7 : 1 : 0.45).contentShape(shape)
+        c.label.font(.system(size: 11.5, weight: .semibold, design: t.native ? .default : .monospaced)).lineLimit(1).fixedSize().foregroundStyle(Color(hex: strong ? t.onPrimary : bad ? t.bad : t.text)).padding(.horizontal, 11).frame(maxWidth: wide ? .infinity : nil).frame(height: 24)
+            .background(strong ? Color(hex: t.primary) : t.knob, in: shape).overlay(shape.strokeBorder(strong ? .clear : t.line, lineWidth: t.hair)).opacity(on ? c.isPressed ? 0.7 : 1 : 0.45).contentShape(shape)
     }
 }
 struct Panel<C: View>: View {
-    @Environment(\.look) private var t; let title: String; @ViewBuilder let content: C
+    @Environment(\.look) private var t; let title: String, note: String; @ViewBuilder let content: C
+    init(_ title: String, _ note: String = "", @ViewBuilder _ content: () -> C) { self.title = title; self.note = note; self.content = content() }
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: t.corner)
-        VStack(alignment: .leading, spacing: 0) { Text(t.native ? title : title.uppercased()).font(t.native ? .system(size: 13, weight: .semibold) : t.label(11, .bold)).foregroundStyle(Color(hex: t.native ? t.text : t.accent)).padding(.bottom, 8).accessibilityAddTraits(.isHeader); content }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color(hex: t.card), in: shape).overlay(shape.strokeBorder(t.line, lineWidth: t.hair))
+        VStack(spacing: 0) {
+            HStack(spacing: 8) { Text(t.native ? title : title.uppercased()).font(t.native ? .system(size: 12.5, weight: .semibold) : t.label(12)).foregroundStyle(Color(hex: t.native ? t.text2 : t.text)).accessibilityAddTraits(.isHeader); Text(note).font(.system(size: 11.5)).foregroundStyle(Color(hex: t.muted)).lineLimit(1); Spacer(minLength: 0) }.padding(.horizontal, 12).frame(height: 33)
+            t.line.frame(height: t.hair)
+            VStack(alignment: .leading, spacing: 0) { content }.padding(.horizontal, 12).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+        }.background(Backing(.panel)).clipShape(shape).overlay(shape.strokeBorder(t.line, lineWidth: t.hair)).overlay { if !t.native { Corners().fill(Color(hex: t.accent)).allowsHitTesting(false) } }
+            .fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 }
+/// A name, what it does in a few words, and its control.
 struct Row<C: View>: View {
     @Environment(\.look) private var t; let name: String, note: String; @ViewBuilder let control: C
     init(_ name: String, _ note: String = "", @ViewBuilder control: () -> C) { self.name = name; self.note = note; self.control = control() }
     var body: some View {
-        HStack(spacing: 14) { VStack(alignment: .leading, spacing: 2) { Text(name).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.text)); if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true) } }; Spacer(minLength: 12); control }
-            .padding(.vertical, 8).overlay(alignment: .top) { t.line.frame(height: t.hair) }
+        HStack(spacing: 10) { VStack(alignment: .leading, spacing: 1) { Text(name).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.text)); if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true) } }; Spacer(minLength: 8); control.font(.system(size: 12)).foregroundStyle(Color(hex: t.text2)) }
+            .padding(.vertical, 4).frame(minHeight: 32).overlay(alignment: .bottom) { t.line.opacity(0.65).frame(height: t.hair) }
     }
 }
+struct Switch: View {
+    let name: String, note: String; @Binding var on: Bool
+    init(_ name: String, _ note: String = "", _ on: Binding<Bool>) { self.name = name; self.note = note; _on = on }
+    var body: some View { Row(name, note) { Toggle(name, isOn: $on).labelsHidden().toggleStyle(.switch).controlSize(.mini) } }
+}
+/// One of a few, from a menu.
+struct Pick<T: Hashable>: View {
+    let name: String, note: String, all: [(T, String)]; @Binding var value: T
+    init(_ name: String, _ note: String = "", _ all: [(T, String)], _ value: Binding<T>) { self.name = name; self.note = note; self.all = all; _value = value }
+    var body: some View { Row(name, note) { Picker(name, selection: $value) { ForEach(all.indices, id: \.self) { Text(all[$0].1).tag(all[$0].0) } }.labelsHidden().controlSize(.small).fixedSize() } }
+}
+/// A number with a slider, shown as the person would say it.
+struct Slide: View {
+    let name: String, note: String, range: ClosedRange<Double>, step: Double, words: (Double) -> String; @Binding var value: Double
+    init(_ name: String, _ note: String = "", _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ words: @escaping (Double) -> String) { self.name = name; self.note = note; _value = value; self.range = range; self.step = step; self.words = words }
+    var body: some View { Row(name, note) { HStack(spacing: 8) { Slider(value: Binding { value } set: { value = ($0 / step).rounded() * step }, in: range).controlSize(.mini).frame(width: 96).accessibilityLabel(name).accessibilityValue(words(value)); Text(words(value)).monospacedDigit().lineLimit(1).frame(width: 44, alignment: .trailing) } } }
+}
+/// A line of text to fill in.
+struct Entry: View {
+    @Environment(\.look) private var t; let hint: String, mono: Bool, width: CGFloat?; @Binding var text: String
+    init(_ hint: String, _ text: Binding<String>, mono: Bool = false, width: CGFloat? = nil) { self.hint = hint; _text = text; self.mono = mono; self.width = width }
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: t.control)
+        TextField(hint, text: $text).textFieldStyle(.plain).font(.system(size: 12, design: mono ? .monospaced : .default)).foregroundStyle(Color(hex: t.text)).padding(.horizontal, 8).frame(width: width, height: 24).background(t.well, in: shape).overlay(shape.strokeBorder(t.line, lineWidth: t.hair)).autocorrectionDisabled()
+    }
+}
+struct Segments<T: Hashable>: View {
+    @Environment(\.look) private var t; let all: [(T, String)]; @Binding var value: T
+    init(_ all: [(T, String)], _ value: Binding<T>) { self.all = all; _value = value }
+    var body: some View {
+        HStack(spacing: 2) { ForEach(all.indices, id: \.self) { i in let on = all[i].0 == value, shape = RoundedRectangle(cornerRadius: t.control - 1)
+            Button { value = all[i].0 } label: { Text(all[i].1).font(.system(size: 12, weight: on ? .semibold : .regular, design: t.native ? .default : .monospaced)).foregroundStyle(Color(hex: on ? t.text : t.text2)).frame(maxWidth: .infinity).frame(height: 22).background(on ? (t.native ? (t.dark ? Color(.sRGB, white: 0.39) : .white) : Color(hex: t.primary).opacity(0.28)) : .clear, in: shape).contentShape(shape) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        } }.padding(2).background(t.track, in: RoundedRectangle(cornerRadius: t.control)).overlay(RoundedRectangle(cornerRadius: t.control).strokeBorder(t.line, lineWidth: t.hair))
+    }
+}
+struct Heading: View { @Environment(\.look) private var t; let s: String; init(_ s: String) { self.s = s }; var body: some View { Text(s.uppercased()).font(t.label(10)).foregroundStyle(Color(hex: t.muted)).padding(.top, 10).padding(.bottom, 4).accessibilityAddTraits(.isHeader) } }
+struct Words: View { @Environment(\.look) private var t; let s: String; init(_ s: String) { self.s = s }; var body: some View { Text(s).font(.system(size: 11.5)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6) } }
+/// Two columns of rows that share a panel.
+struct Halves<A: View, B: View>: View { @ViewBuilder let left: A; @ViewBuilder let right: B
+    var body: some View { HStack(alignment: .top, spacing: 26) { VStack(alignment: .leading, spacing: 0) { left }.frame(maxWidth: .infinity, alignment: .topLeading); VStack(alignment: .leading, spacing: 0) { right }.frame(maxWidth: .infinity, alignment: .topLeading) } } }
 /// The app's sign: a prompt and a spark. The icon is made from the same drawing.
 public struct Mark: View {
     public init() {}

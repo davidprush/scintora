@@ -10,6 +10,11 @@ public struct TerminalFont: @unchecked Sendable { // CTFont never changes and is
     /// In points. The height is the font's own plus two points, as in the reference design.
     public let cell: CGSize
     let rise: CGFloat
+    private let spacing: [CGFloat]
+    /// Off draws letters without soft edges.
+    public let smooth: Bool
+    /// The same text would be drawn the same way.
+    public func matches(_ f: TerminalFont) -> Bool { family == f.family && size == f.size && spacing == f.spacing && smooth == f.smooth }
 
     public static let preferred = ["MesloLGS NF", "MesloLGS Nerd Font Mono", "MesloLGS Nerd Font", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "Hack Nerd Font Mono", "Hack Nerd Font", "FiraCode Nerd Font Mono", "FiraCode Nerd Font", "CaskaydiaCove Nerd Font Mono", "CaskaydiaCove Nerd Font"]
     static let symbols = ["Symbols Nerd Font Mono", "Symbols Nerd Font"]
@@ -30,11 +35,11 @@ public struct TerminalFont: @unchecked Sendable { // CTFont never changes and is
     }
     private struct Made: @unchecked Sendable { var family: String?, faces: [CTFont] }
     /// An empty family chooses by itself. A family that is not even, or not installed, falls back the same way.
-    public init(family wanted: String = "", size: CGFloat = 12.5, installed: [String]? = nil) {
+    public init(family wanted: String = "", size: CGFloat = 12.5, lineHeight: CGFloat = 1, letterSpacing: CGFloat = 1, smooth: Bool = true, installed: [String]? = nil) {
         let made = Self.limited(Self.system(size, behind: [])) { Self.make(wanted, size, installed ?? (CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])) }
         self.size = size; family = made.family; faces = made.faces
         let up = CTFontGetAscent(faces[0]), low = CTFontGetDescent(faces[0])
-        cell = CGSize(width: Self.advance(faces[0], 0x30), height: ceil(up + low + CTFontGetLeading(faces[0])) + 2); rise = ((cell.height - up - low) / 2 + low).rounded()
+        spacing = [lineHeight, letterSpacing]; self.smooth = smooth; cell = CGSize(width: Self.advance(faces[0], 0x30) * letterSpacing, height: ceil((ceil(up + low + CTFontGetLeading(faces[0])) + 2) * lineHeight)); rise = ((cell.height - up - low) / 2 + low).rounded()
     }
     private static func make(_ wanted: String, _ size: CGFloat, _ installed: [String]) -> Made {
         let chosen = choose(installed), behind = chosen.behind + (chosen.text.map { [$0] } ?? [])

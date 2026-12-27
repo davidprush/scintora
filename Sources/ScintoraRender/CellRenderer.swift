@@ -8,6 +8,11 @@ struct Sprite { var place: SIMD2<Float>, size: SIMD2<Float>, from: SIMD2<Float>,
 
 public struct RenderStyle: Equatable, Sendable {
     public var padding: CGFloat = 8, focused = true, cursorShown = true, ligatures = true
+    public var boldFont = true, blinkingShown = true
+    /// How solid the background is, from 0 to 1. Text and coloured places stay solid.
+    public var opacity = 1.0
+    /// Text that stands out less from its background becomes black or white. Up to 3 this is only done on coloured places.
+    public var contrast = 3.0
     public init(padding: CGFloat = 8, focused: Bool = true, cursorShown: Bool = true, ligatures: Bool = true) { self.padding = padding; self.focused = focused; self.cursorShown = cursorShown; self.ligatures = ligatures }
 }
 public struct RenderFailure: Error, CustomStringConvertible { public let description: String }
@@ -68,7 +73,7 @@ public final class CellRenderer: @unchecked Sendable {
         let n = rows.reduce(0) { $0 + $1.count }; spritesDrawn = n
         free.wait(); turn = (turn + 1) % 3; let bytes = max(1, n) * MemoryLayout<Sprite>.stride
         if (buffers[turn]?.length ?? 0) < bytes { buffers[turn] = device.makeBuffer(length: bytes * 3 / 2, options: .storageModeShared) }
-        let pass = MTLRenderPassDescriptor(), (r, g, b) = Shade.parts(f.colors.back); pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store; pass.colorAttachments[0].clearColor = MTLClearColor(red: r, green: g, blue: b, alpha: 1)
+        let pass = MTLRenderPassDescriptor(), (r, g, b) = Shade.parts(f.colors.back); pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store; pass.colorAttachments[0].clearColor = MTLClearColor(red: r * s.opacity, green: g * s.opacity, blue: b * s.opacity, alpha: s.opacity)
         guard let buffer = buffers[turn], let c = commands.makeCommandBuffer(), let e = c.makeRenderCommandEncoder(descriptor: pass) else { free.signal(); return nil }
         var at = buffer.contents().assumingMemoryBound(to: Sprite.self); for r in rows { r.withUnsafeBufferPointer { if let p = $0.baseAddress { at.update(from: p, count: $0.count); at += $0.count } } }
         if n > 0 {
@@ -117,11 +122,13 @@ public final class CellRenderer: @unchecked Sendable {
         }
         x = 0
         while x < cells.count {
-            let c = cells[x], left = pad + Float(x) * cw, here = solid && cursor!.column == x, face: Face = c.marks.contains(.bold) ? (c.marks.contains(.italic) ? .both : .bold) : c.marks.contains(.italic) ? .italic : .plain
+            let c = cells[x], left = pad + Float(x) * cw, here = solid && cursor!.column == x, face: Face = c.marks.contains(.bold) && s.boldFont ? (c.marks.contains(.italic) ? .both : .bold) : c.marks.contains(.italic) ? .italic : .plain
             var ink = c.ink, next = x + 1
-            if here { ink = f.colors.onCursor } else if c.marks.contains(.ground), !(0xe0b0...0xe0d4).contains(c.scalar) { ink = Shade.readable(ink, on: c.ground) }
-            let alpha = c.marks.contains(.faint) && !here ? 0.6 : 1
-            if c.width > 0, c.scalar > 32, !c.marks.contains(.hidden) {
+            if here { ink = f.colors.onCursor } else if !(0xe0b0...0xe0d4).contains(c.scalar) {
+                if c.marks.contains(.ground) || s.contrast > 3 { ink = Shade.readable(ink, on: c.ground, s.contrast) }; if c.marks.contains(.faint) { ink = Shade.faint(ink, on: c.ground) }
+            }
+            let alpha = 1.0, unseen = c.marks.contains(.hidden) || (c.marks.contains(.blink) && !s.blinkingShown)
+            if c.width > 0, c.scalar > 32, !unseen {
                 if let t = c.cluster { put(.text(t, face, c.width), left, ink, alpha) }
                 else {
                     var run = ""

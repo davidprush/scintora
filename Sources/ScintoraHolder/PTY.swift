@@ -1,5 +1,6 @@
 // One program on a pseudo-terminal of its own.
 import Foundation
+import ScintoraCore
 
 final class PTY: @unchecked Sendable {
     let pid: pid_t
@@ -66,7 +67,7 @@ final class PTY: @unchecked Sendable {
     }
     func redraw() { let f = front; if f > 1 { kill(-f, SIGWINCH) } }
 
-    static func name(of p: pid_t) -> String { var b = [CChar](repeating: 0, count: 256); guard p > 0, proc_name(p, &b, 256) > 0 else { return "" }; return b.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } }
+    static func name(of p: pid_t) -> String { var b = [CChar](repeating: 0, count: 256); guard p > 0, proc_name(p, &b, 256) > 0 else { return Front.name(of: p) }; return b.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } }
     static func folder(of p: pid_t) -> String {
         var i = proc_vnodepathinfo(); let n = Int32(MemoryLayout<proc_vnodepathinfo>.size); guard p > 0, proc_pidinfo(p, PROC_PIDVNODEPATHINFO, 0, &i, n) == n else { return "" }
         return withUnsafeBytes(of: &i.pvi_cdir.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
@@ -75,19 +76,21 @@ final class PTY: @unchecked Sendable {
 /// How a session's program is started: always through the account's own login shell, so PATH is the one the person knows.
 struct Launch {
     let path: String, arguments: [String], environment: [String: String]
-    init(command: [String], environment base: [String: String] = ProcessInfo.processInfo.environment) {
+    init(command: [String], start: StartInfo? = nil, environment base: [String: String] = ProcessInfo.processInfo.environment) {
         let u = getpwuid(getuid()), home = u.map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory(), user = u.map { String(cString: $0.pointee.pw_name) } ?? NSUserName()
-        var shell = u.map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"; if access(shell, X_OK) != 0 { shell = "/bin/zsh" }
+        var shell = u.map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"; if let s = start?.shell, s.hasPrefix("/"), access(s, X_OK) == 0 { shell = s }; if access(shell, X_OK) != 0 { shell = "/bin/zsh" }
         let name = (shell as NSString).lastPathComponent
         path = shell
-        if command.isEmpty { arguments = ["-" + name] } else {
+        if command.isEmpty, let s = start, !s.line.isEmpty, !s.insideShell { arguments = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", s.line] }
+        else if command.isEmpty { arguments = ["-" + name] } else {
             let words = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
             arguments = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", "exec " + words]
         }
         var e = base.filter { !$0.key.hasPrefix("SCINTORA_") && !$0.key.hasPrefix("XPC_") && !["OLDPWD", "PWD", "SHLVL", "_", "TERM_SESSION_ID", "COLUMNS", "LINES", "NO_COLOR"].contains($0.key) }
-        e["HOME"] = home; e["USER"] = user; e["LOGNAME"] = user; e["SHELL"] = shell; e["TERM"] = "xterm-256color"; e["COLORTERM"] = "truecolor"; e["TERM_PROGRAM"] = "Scintora"
+        e["HOME"] = home; e["USER"] = user; e["LOGNAME"] = user; e["SHELL"] = shell; e["TERM"] = start?.term ?? "xterm-256color"; if e["TERM"] == "xterm-256color" { e["COLORTERM"] = "truecolor" } else { e["COLORTERM"] = nil }; e["TERM_PROGRAM"] = "Scintora"; e["TERM_PROGRAM_VERSION"] = ScintoraVersion.number
         if e["PATH"] == nil { e["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin" }
-        if e["LC_ALL"] == nil, e["LC_CTYPE"] == nil, e["LANG"] == nil { let l = Locale.current; e["LANG"] = "\(l.language.languageCode?.identifier ?? "en")_\(l.region?.identifier ?? "US").UTF-8" }
+        if start?.setsLocale != false, e["LC_ALL"] == nil, e["LC_CTYPE"] == nil, e["LANG"] == nil { let l = Locale.current; e["LANG"] = "\(l.language.languageCode?.identifier ?? "en")_\(l.region?.identifier ?? "US").UTF-8" }
+        for v in start?.environment ?? [] where v.isUsable { e[v.name] = v.value }
         environment = e
     }
 }

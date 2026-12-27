@@ -4,14 +4,14 @@ import ScintoraCore
 
 public final class Agent: @unchecked Sendable {
     private let places: Places, launchd: Bool, identity: String
-    private let queue = DispatchQueue(label: "scintora.agent"), work = DispatchQueue(label: "scintora.agent.work", attributes: .concurrent)
+    private let queue = DispatchQueue(label: "scintora.agent"), work = DispatchQueue(label: "scintora.agent.work", attributes: .concurrent), ready = DispatchGroup()
     private var listener: Listener?, wires: [Wire] = []
     private let onStop: () -> Void
     public init(places: Places, launchd: Bool, onStop: @escaping () -> Void) throws {
         self.places = places; self.launchd = launchd; self.onStop = onStop; identity = Helper.identity(of: Helper.executable) ?? ""
         try places.prepare(); signal(SIGCHLD, SIG_IGN)
         listener = try Listener(places.agentSocket.path, queue) { [weak self] fd in self?.admit(fd) }
-        work.async { [weak self] in self?.tidy() }
+        ready.enter(); work.async { [weak self] in guard let self else { return }; self.bringBack(); self.ready.leave(); self.tidy() }
     }
     private func admit(_ fd: Int32) {
         let w = Wire(fd, queue); wires.append(w)
@@ -27,7 +27,7 @@ public final class Agent: @unchecked Sendable {
         do {
             switch a.what {
             case .hello, .stop: break
-            case .list: r.sessions = list()
+            case .list: _ = ready.wait(timeout: .now() + 9); r.sessions = list()
             case .open:
                 guard let s = a.session, SessionInfo.isID(s.id) else { throw HolderError("That session has no valid name.") }
                 if !FileManager.default.fileExists(atPath: places.record(s.id).path) { try Places.write(JSONEncoder().encode(Record(info: s, size: a.size)), to: places.record(s.id)) }
@@ -35,13 +35,22 @@ public final class Agent: @unchecked Sendable {
             case .remove:
                 guard let id = a.id, SessionInfo.isID(id) else { throw HolderError("That is not a session.") }
                 if let m = try? SessionMirror(id: id, places: places, app: "agent", view: false, onEvent: { _ in }) { m.end(); let until = Date.now + 4; while m.isAlive, .now < until { usleep(20_000) }; m.close() }
-                try? FileManager.default.removeItem(at: places.record(id)); unlink(places.socket(id).path)
+                try? FileManager.default.removeItem(at: places.record(id)); unlink(places.socket(id).path); Kept.forget(id, places)
             case .rename:
                 guard let id = a.id, SessionInfo.isID(id), let n = a.name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty, n.count <= 80 else { throw HolderError("A name needs 1 to 80 letters.") }
                 var x = try JSONDecoder().decode(Record.self, from: Data(contentsOf: places.record(id))); x.info.name = n; try Places.write(JSONEncoder().encode(x), to: places.record(id))
+            case .change: // its holder reads the record again within a second
+                guard let s = a.session, SessionInfo.isID(s.id) else { throw HolderError("That is not a session.") }
+                var x = try JSONDecoder().decode(Record.self, from: Data(contentsOf: places.record(s.id))); x.info.profile = s.profile; x.info.start = s.start; try Places.write(JSONEncoder().encode(x), to: places.record(s.id))
             }
         } catch { r.problem = "\(error)" }
         return r
+    }
+    /// A record without a holder is a session that went down with the Mac. Each gets a holder again, and that one decides what may run.
+    private func bringBack() {
+        let gone = records().filter { (try? wait($0.info.id, for: 0.5)) == nil }
+        for r in gone { if r.info.isPrivate == true { try? FileManager.default.removeItem(at: places.record(r.info.id)); Kept.forget(r.info.id, places) } else { try? Helper.spawn(["hold", r.info.id], places: places) } }
+        let until = Date.now + 8; for r in gone where r.info.isPrivate != true { while .now < until, (try? wait(r.info.id, for: 0.5)) == nil { usleep(40_000) } }
     }
     private func records() -> [Record] {
         let f = (try? FileManager.default.contentsOfDirectory(at: places.sessions, includingPropertiesForKeys: nil)) ?? []

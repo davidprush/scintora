@@ -5,7 +5,7 @@ import ScintoraCore
 
 @MainActor open class MetalCanvas: NSView, CALayerDelegate {
     public private(set) var renderer: CellRenderer
-    public var style = RenderStyle() { didSet { if style != oldValue { refresh() } } }
+    public var style = RenderStyle() { didSet { if style != oldValue { metal?.isOpaque = isOpaque; if style.padding != oldValue.padding { fit() }; refresh() } } }
     public var frameNow: ScreenFrame
     /// Brings the frame up to date just before it is drawn.
     public var pull: ((inout ScreenFrame) -> Void)?
@@ -23,9 +23,9 @@ import ScintoraCore
     }
     public required init?(coder: NSCoder) { nil }
     open override var isFlipped: Bool { true }
-    open override var isOpaque: Bool { true }
+    open override var isOpaque: Bool { style.opacity >= 1 }
     open override func makeBackingLayer() -> CALayer {
-        let l = CAMetalLayer(); l.device = renderer.device; l.pixelFormat = .bgra8Unorm; l.colorspace = CGColorSpace(name: CGColorSpace.sRGB); l.framebufferOnly = true; l.isOpaque = true; l.maximumDrawableCount = 3; l.allowsNextDrawableTimeout = true; l.presentsWithTransaction = false; return l
+        let l = CAMetalLayer(); l.device = renderer.device; l.pixelFormat = .bgra8Unorm; l.colorspace = CGColorSpace(name: CGColorSpace.sRGB); l.framebufferOnly = true; l.isOpaque = isOpaque; l.maximumDrawableCount = 3; l.allowsNextDrawableTimeout = true; l.presentsWithTransaction = false; return l
     }
     public func use(font: TerminalFont) { renderer.use(font: font, scale: renderer.scale); fit(); refresh() }
     open override func viewDidMoveToWindow() {

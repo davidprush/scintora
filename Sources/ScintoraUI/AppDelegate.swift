@@ -1,5 +1,6 @@
 // The app's life: one window, the menus, and nothing that ends a session.
 import AppKit
+import CoreAudio
 import SwiftUI
 import ScintoraCore
 import ScintoraHolder
@@ -10,55 +11,60 @@ import ScintoraHolder
     public static func run() -> Never { let a = NSApplication.shared, d = AppDelegate(); a.setActivationPolicy(.regular); a.delegate = d; withExtendedLifetime(d) { a.run() }; exit(0) }
 
     public func applicationDidFinishLaunching(_ n: Notification) {
-        NSApp.mainMenu = menus(); model.macIsDark = isDark; looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let self else { return }; self.model.macIsDark = self.isDark } }
+        NSApp.mainMenu = menus(); model.keysChanged = { [weak self] in guard let self else { return }; NSApp.mainMenu = self.menus() }
+        model.macIsDark = isDark; looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let self else { return }; self.model.macIsDark = self.isDark } }
         open(); model.begin()
     }
     private var isDark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
     public func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { open() }; return true }
     public func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
     public func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
+    public func applicationWillTerminate(_ n: Notification) { model.saveNow() }
+    public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
+    public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
+    public func windowDidResignKey(_ n: Notification) { model.inFront = false }
     private func open() {
         if let w = window { w.makeKeyAndOrderFront(nil); return }
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        w.title = "Scintora"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden; w.isReleasedWhenClosed = false; w.contentMinSize = NSSize(width: 860, height: 480); w.collectionBehavior = .fullScreenPrimary; w.delegate = self
-        w.contentView = NSHostingView(rootView: MainView(model)); w.center(); w.setFrameAutosaveName("main"); window = w; w.makeKeyAndOrderFront(nil); NSApp.activate()
+        let w = AppWindow.make(model); w.delegate = self; w.center(); w.setFrameAutosaveName("main"); window = w; w.makeKeyAndOrderFront(nil); NSApp.activate()
     }
 
     // MARK: Menus
 
+    /// Made again whenever the person changes a key.
     private func menus() -> NSMenu {
         let bar = NSMenu()
         func menu(_ t: String, _ items: [NSMenuItem]) -> NSMenu { let m = NSMenu(title: t); items.forEach(m.addItem); let i = NSMenuItem(); i.submenu = m; bar.addItem(i); return m }
-        func mine(_ t: String, _ s: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem { let i = NSMenuItem(title: t, action: s, keyEquivalent: k); i.keyEquivalentModifierMask = mods; i.target = self; i.tag = tag; return i }
         func theirs(_ t: String, _ s: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem { let i = NSMenuItem(title: t, action: s, keyEquivalent: k); i.keyEquivalentModifierMask = mods; return i }
+        func keyed(_ c: AppCommand, _ i: NSMenuItem) -> NSMenuItem { let k = model.settings.shortcut(c); i.keyEquivalent = k.menuKey; i.keyEquivalentModifierMask = k.mods.flags; return i }
+        func mine(_ c: AppCommand) -> NSMenuItem { let i = NSMenuItem(title: c.title, action: #selector(run(_:)), keyEquivalent: ""); i.target = self; i.representedObject = c.rawValue; return keyed(c, i) }
         let line = NSMenuItem.separator
-        _ = menu("Scintora", [theirs("About Scintora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), mine("Settings…", #selector(showSettings), ","), line(), theirs("Hide Scintora", #selector(NSApplication.hide(_:)), "h"), theirs("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(), theirs("Quit Scintora", #selector(NSApplication.terminate(_:)), "q")])
-        _ = menu("Session", [mine("New Session", #selector(newSession), "t"), mine("Rename", #selector(rename)), line(), mine("Interrupt", #selector(interrupt), "."), mine("Clear", #selector(clear), "k"), mine("Reset Display", #selector(resetDisplay), "r", [.command, .option]), line(), mine("Restart…", #selector(restart)), mine("Delete…", #selector(remove)), line(), theirs("Close Window", #selector(NSWindow.performClose(_:)), "w")])
-        _ = menu("Edit", [theirs("Cut", #selector(NSText.cut(_:)), "x"), theirs("Copy", #selector(NSText.copy(_:)), "c"), theirs("Paste", #selector(NSText.paste(_:)), "v"), theirs("Select All", #selector(NSText.selectAll(_:)), "a")])
-        _ = menu("View", [mine("Bigger", #selector(bigger), "+"), mine("Smaller", #selector(smaller), "-"), mine("Usual Size", #selector(usual), "0"), line(), theirs("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
-        NSApp.windowsMenu = menu("Window", [theirs("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), theirs("Zoom", #selector(NSWindow.performZoom(_:))), line(), mine("Next Session", #selector(next), "]", [.command, .shift]), mine("Previous Session", #selector(previous), "[", [.command, .shift])] + (1...9).map { mine("Session \($0)", #selector(go(_:)), "\($0)", tag: $0 - 1) })
+        _ = menu("Scintora", [theirs("About Scintora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), line(), mine(.settings), line(), theirs("Hide Scintora", #selector(NSApplication.hide(_:)), "h"), theirs("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(), theirs("Quit Scintora", #selector(NSApplication.terminate(_:)), "q")])
+        _ = menu("Session", [mine(.newSession), mine(.newPrivate), mine(.newGroup), mine(.rename), line(), mine(.interrupt), mine(.clear), mine(.resetDisplay), line(), mine(.restart), mine(.delete), line(), keyed(.closeWindow, theirs("Close Window", #selector(NSWindow.performClose(_:))))])
+        _ = menu("Edit", [theirs("Undo", Selector(("undo:")), "z"), theirs("Cut", #selector(NSText.cut(_:)), "x"), keyed(.copy, theirs("Copy", #selector(NSText.copy(_:)))), keyed(.paste, theirs("Paste", #selector(NSText.paste(_:)))), keyed(.selectAll, theirs("Select All", #selector(NSText.selectAll(_:)))), line(), mine(.find), mine(.findNext), mine(.findPrevious)])
+        _ = menu("View", [mine(.splitRight), mine(.splitDown), mine(.closePane), mine(.nextPane), mine(.previousPane), line(), mine(.bigger), mine(.smaller), mine(.usualSize), line(), theirs("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+        NSApp.windowsMenu = menu("Window", [theirs("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), theirs("Zoom", #selector(NSWindow.performZoom(_:))), line(), mine(.nextSession), mine(.previousSession)] + (model.settings.general.numberKeys ? (1...9).map { let i = NSMenuItem(title: "Session \($0)", action: #selector(go(_:)), keyEquivalent: "\($0)"); i.target = self; i.tag = $0 - 1; return i } : []))
         return bar
     }
-    public func validateMenuItem(_ i: NSMenuItem) -> Bool {
-        switch i.action {
-        case #selector(rename), #selector(restart), #selector(remove): model.chosen != nil
-        case #selector(interrupt), #selector(clear), #selector(resetDisplay): model.feed != nil
-        case #selector(go(_:)): i.tag < model.book.groups.reduce(0) { $0 + $1.sessions.count }
-        default: true
-        }
-    }
-    @objc private func showSettings() { open(); model.page = .settings }
-    @objc private func newSession() { open(); model.new() }
-    @objc private func rename() { open(); model.page = .terminal; model.renaming = model.book.chosen }
-    @objc private func interrupt() { model.interrupt() }
-    @objc private func clear() { model.clear() }
-    @objc private func resetDisplay() { model.resetDisplay() }
-    @objc private func restart() { open(); model.question = model.book.chosen.map { .restart($0) } }
-    @objc private func remove() { open(); model.question = model.book.chosen.map { .delete($0) } }
-    @objc private func bigger() { model.settings.fontSize = min(48, model.settings.fontSize + 1) }
-    @objc private func smaller() { model.settings.fontSize = max(8, model.settings.fontSize - 1) }
-    @objc private func usual() { model.settings.fontSize = AppSettings().fontSize }
-    @objc private func next() { model.step(1) }
-    @objc private func previous() { model.step(-1) }
+    private func command(_ i: NSMenuItem) -> AppCommand? { (i.representedObject as? String).flatMap(AppCommand.init) }
+    public func validateMenuItem(_ i: NSMenuItem) -> Bool { if i.action == #selector(go(_:)) { return i.tag < model.book.count }; return command(i).map(model.can) ?? true }
+    @objc private func run(_ i: NSMenuItem) { guard let c = command(i) else { return }; open(); model.run(c) }
     @objc private func go(_ i: NSMenuItem) { open(); model.choose(number: i.tag) }
+}
+extension Shortcut.Mods { var flags: NSEvent.ModifierFlags { var f: NSEvent.ModifierFlags = []; if contains(.shift) { f.insert(.shift) }; if contains(.control) { f.insert(.control) }; if contains(.option) { f.insert(.option) }; if contains(.command) { f.insert(.command) }; return f } }
+
+/// The one window. It has no colour of its own, so the materials in it show what is behind.
+@MainActor public enum AppWindow {
+    public static func make(_ m: AppModel, _ kind: NSWindow.Type = NSWindow.self) -> NSWindow {
+        let w = kind.init(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = "Scintora"; w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden; w.isReleasedWhenClosed = false; w.contentMinSize = NSSize(width: 860, height: 480); w.collectionBehavior = .fullScreenPrimary
+        w.isOpaque = false; w.backgroundColor = .clear; w.contentView = NSHostingView(rootView: MainView(m)); return w
+    }
+}
+/// Whether the Mac's sound is off.
+enum Volume {
+    static var isMuted: Bool {
+        func read<T: BitwiseCopyable>(_ on: AudioObjectID, _ what: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ zero: T) -> T? { var a = AudioObjectPropertyAddress(mSelector: what, mScope: scope, mElement: kAudioObjectPropertyElementMain), v = zero, n = UInt32(MemoryLayout<T>.size); return AudioObjectGetPropertyData(on, &a, 0, nil, &n, &v) == noErr ? v : nil }
+        guard let d = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, AudioObjectID(0)) else { return true }
+        return read(d, kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, UInt32(0)) == 1
+    }
 }

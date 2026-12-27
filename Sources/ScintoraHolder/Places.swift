@@ -21,6 +21,8 @@ public struct Places: Sendable {
     public var loginItem: URL { FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents/\(label).plist") }
     public func socket(_ id: String) -> URL { run.appending(path: "\(id).sock") }
     public func record(_ id: String) -> URL { sessions.appending(path: "\(id).json") }
+    func last(_ id: String) -> URL { sessions.appending(path: "\(id).last") }
+    func screen(_ id: String) -> URL { sessions.appending(path: "\(id).screen") }
 
     public func prepare() throws {
         for u in [root, run, sessions, helpers] {

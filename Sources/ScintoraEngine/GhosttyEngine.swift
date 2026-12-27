@@ -11,7 +11,8 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     private var keys: GhosttyKeyEncoder?, key: GhosttyKeyEvent?, mice: GhosttyMouseEncoder?, mouse: GhosttyMouseEvent?
     private let hooks = Hooks()
     private var colors: TerminalColors
-    private var fresh = true
+    private var fresh = true, search: GhosttySearch?, needle = ""
+    public var look = EngineLook() { didSet { if look != oldValue { fresh = true } } }
     private static let keep = 1 << 20, version = Array("Scintora".utf8).withUnsafeBufferPointer { b in let p = UnsafeMutablePointer<UInt8>.allocate(capacity: b.count); p.initialize(from: b.baseAddress!, count: b.count); return UInt(bitPattern: p) }, versionLength = 8
 
     public var onReply: ((Data) -> Void)? { get { hooks.reply } set { hooks.reply = newValue } }
@@ -60,6 +61,7 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         setColors(colors)
     }
     deinit {
+        ghostty_search_free(search)
         ghostty_mouse_event_free(mouse); ghostty_mouse_encoder_free(mice); ghostty_key_event_free(key); ghostty_key_encoder_free(keys)
         ghostty_render_state_row_cells_free(cellsAt); ghostty_render_state_row_iterator_free(rowsAt); ghostty_render_state_free(state); ghostty_terminal_free(t)
     }
@@ -92,6 +94,26 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &text); ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &back)
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor); ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, &all)
     }
+
+    public func setCursor(_ c: CursorChoice, blinks: Bool) {
+        var s = c == .bar ? GHOSTTY_CURSOR_STYLE_BAR : c == .underline ? GHOSTTY_CURSOR_STYLE_UNDERLINE : GHOSTTY_CURSOR_STYLE_BLOCK, b = blinks
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &s); ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &b)
+    }
+    public func limitScrollback(_ lines: Int?) { var n = lines.map { max(0, $0) } ?? Int.max; ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &n) }
+
+    // MARK: Find
+
+    public func find(_ text: String, back: Bool) -> (number: Int, of: Int)? {
+        guard !text.isEmpty else { endFind(); return nil }
+        if search == nil { guard ghostty_search_new(nil, &search, t) == GHOSTTY_SUCCESS else { return nil }; needle = "" }
+        if text != needle { needle = text; var u = Array(text.utf8); u.withUnsafeMutableBufferPointer { b in var s = GhosttyString(ptr: UnsafePointer(b.baseAddress), len: b.count); ghostty_search_set(search, GHOSTTY_SEARCH_OPT_NEEDLE, &s) } }
+        guard ghostty_search_run(search) == GHOSTTY_SUCCESS else { return nil }
+        guard (back ? ghostty_search_select_next(search) : ghostty_search_select_prev(search)) == GHOSTTY_SUCCESS else { clearSelection(); return (0, 0) }
+        var n = 0, i = 0, s = GhosttySelection(); ghostty_search_get(search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &n); ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &i)
+        guard n > 0, ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &s) == GHOSTTY_SUCCESS else { clearSelection(); return (0, 0) }
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SELECTION, &s); fresh = true; return (i + 1, n)
+    }
+    public func endFind() { ghostty_search_free(search); search = nil; needle = "" }
 
     // MARK: Picture
 
@@ -145,11 +167,13 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
                 }
             }
             var rgb = GhosttyColorRgb()
-            if ghostty_render_state_row_cells_get(cellsAt, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &rgb) == GHOSTTY_SUCCESS { cell.ground = Self.hex(rgb); cell.marks.insert(.ground) }
+            if look.ansiColors, ghostty_render_state_row_cells_get(cellsAt, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &rgb) == GHOSTTY_SUCCESS { cell.ground = Self.hex(rgb); cell.marks.insert(.ground) }
             if styled {
                 var s = GhosttyStyle(); ghostty_render_state_row_cells_get(cellsAt, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &s)
-                if ghostty_render_state_row_cells_get(cellsAt, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &rgb) == GHOSTTY_SUCCESS { cell.ink = Self.hex(rgb) }
-                let g = s.flags
+                let g = s.flags, bold = g & 1 != 0, tag = UInt32(s.fg_color.tag)
+                if look.ansiColors, ghostty_render_state_row_cells_get(cellsAt, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &rgb) == GHOSTTY_SUCCESS { cell.ink = Self.hex(rgb) }
+                if bold, tag == UInt32(GHOSTTY_STYLE_COLOR_NONE.rawValue), let v = colors.bold { cell.ink = v }
+                if bold, look.brightBold, look.ansiColors, tag == UInt32(GHOSTTY_STYLE_COLOR_PALETTE.rawValue), s.fg_color.value.palette < 8 { cell.ink = withUnsafeBytes(of: c.palette) { Self.hex($0.bindMemory(to: GhosttyColorRgb.self)[Int(s.fg_color.value.palette) + 8]) } }
                 if g & 1 != 0 { cell.marks.insert(.bold) }; if g & 2 != 0 { cell.marks.insert(.italic) }; if g & 4 != 0 { cell.marks.insert(.faint) }; if g & 8 != 0 { cell.marks.insert(.blink) }
                 if g & 32 != 0 { cell.marks.insert(.hidden) }; if g & 64 != 0 { cell.marks.insert(.strike) }; if g & 128 != 0 { cell.marks.insert(.overline) }
                 cell.underline = Underline(rawValue: UInt8(g >> 8 & 7)) ?? .single
@@ -211,6 +235,8 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
 
     public func encode(_ k: KeyPress) -> Data {
         ghostty_key_encoder_set_from_terminal(keys, t)
+        var meta = look.optionIsMeta ? GHOSTTY_OPTION_AS_ALT_TRUE : GHOSTTY_OPTION_AS_ALT_FALSE; ghostty_key_encoder_set(keys, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &meta)
+        if !look.keypadMode { var no = false; ghostty_key_encoder_set(keys, GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION, &no) }
         ghostty_key_event_set_action(key, k.action == .press ? GHOSTTY_KEY_ACTION_PRESS : k.action == .again ? GHOSTTY_KEY_ACTION_REPEAT : GHOSTTY_KEY_ACTION_RELEASE)
         ghostty_key_event_set_key(key, KeyMap.key(k.keyCode)); ghostty_key_event_set_mods(key, k.mods.rawValue); ghostty_key_event_set_unshifted_codepoint(key, k.plain)
         // Shift was used up in making the letter, so it is not reported a second time.

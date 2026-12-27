@@ -65,7 +65,7 @@ final class GlyphAtlas {
         let k = scale * fit, x0 = floor(b.minX * k + shift * scale) - 1, y0 = floor(b.minY * k) - 1, x1 = ceil(b.maxX * k + shift * scale) + 1, y1 = ceil(b.maxY * k) + 1
         let base = isColour ? ((CGFloat(height) - b.height * k) / 2 - b.minY * k).rounded() : (font.rise * scale).rounded()
         return store(Int(x1 - x0), Int(y1 - y0), colour: isColour, left: Int(x0), top: height - Int(base) - Int(y1)) { c in
-            c.setAllowsFontSmoothing(false); c.setShouldAntialias(true); c.setShouldSubpixelPositionFonts(true)
+            c.setAllowsFontSmoothing(false); c.setShouldAntialias(font.smooth || isColour); c.setShouldSubpixelPositionFonts(true)
             c.translateBy(x: -x0 + shift * scale, y: -y0); c.scaleBy(x: k, y: k); c.textPosition = .zero; CTLineDraw(line, c)
         }
     }

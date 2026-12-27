@@ -17,6 +17,15 @@ public struct MouseMove: Sendable {
     public init(_ kind: Kind, _ button: Button, column: Double, row: Double, mods: KeyPress.Mods = []) { self.kind = kind; self.button = button; self.column = column; self.row = row; self.mods = mods }
 }
 public enum TerminalMode: UInt16, Sendable { case applicationCursor = 1, mouseSGR = 1006, focus = 1004, bracketedPaste = 2004, synchronized = 2026, alternateScroll = 1007 }
+/// Choices that change how the same screen is shown and how keys are written.
+public struct EngineLook: Equatable, Sendable {
+    /// Bold text in one of the first eight colours uses the bright one.
+    public var brightBold = false
+    /// Off shows every program's text in the terminal's own two colours.
+    public var ansiColors = true
+    public var optionIsMeta = false, keypadMode = true
+    public init() {}
+}
 public enum ScrollTo: Sendable { case top, bottom, by(Int) }
 public enum SelectionStep: Sendable { case letter, word, line }
 
@@ -37,6 +46,15 @@ public protocol TerminalEngine: AnyObject {
     func reset()
     func setColors(_ c: TerminalColors)
     func mode(_ m: TerminalMode) -> Bool
+
+    var look: EngineLook { get set }
+    /// The cursor that is used when a program doesn't ask for another.
+    func setCursor(_ c: CursorChoice, blinks: Bool)
+    /// Nil keeps every line.
+    func limitScrollback(_ lines: Int?)
+    /// Selects the next or the previous match, brings it into view and says which of how many it is.
+    func find(_ text: String, back: Bool) -> (number: Int, of: Int)?
+    func endFind()
 
     /// Brings a frame up to date and says whether anything in it changed.
     @discardableResult func update(_ f: inout ScreenFrame) -> Bool

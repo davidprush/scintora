@@ -19,7 +19,10 @@ extension SessionMirror: TerminalFeed {}
 public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient {
     public var feed: (any TerminalFeed)? { didSet { guard feed !== oldValue else { return }; marked = ""; anchor = nil; if let g = grid { feed?.resize(g) }; refresh() } }
     public private(set) var grid: GridSize?
-    private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, wheel = 0.0, pressed = MouseMove.Button.none, blink: Timer?
+    /// The profile of this session: what keys, the mouse and pasting do.
+    public var choices = Profile() { didSet { if choices.blinkText != oldValue.blinkText { style.blinkingShown = true; follow(frameNow.cursor) } } }
+    public var onFocus: (() -> Void)?
+    private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, wheel = 0.0, pressed = MouseMove.Button.none, blink: Timer?, phase = true, steady = true, textBlinks = false
 
     public override init(font: TerminalFont, colors: TerminalColors, still: Bool = false, scale: CGFloat = 2) throws {
         try super.init(font: font, colors: colors, still: still, scale: scale)
@@ -33,7 +36,7 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
 
     public override var acceptsFirstResponder: Bool { true }
     public override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
-    public override func becomeFirstResponder() -> Bool { focus(window?.isKeyWindow ?? false); return true }
+    public override func becomeFirstResponder() -> Bool { focus(window?.isKeyWindow ?? false); onFocus?(); return true }
     public override func resignFirstResponder() -> Bool { focus(false); return true }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow(); NotificationCenter.default.removeObserver(self); guard let w = window else { blink?.invalidate(); blink = nil; return }
@@ -47,9 +50,9 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     }
     /// The timer runs only while a program wants a blinking cursor and this window is in front, so an idle terminal does nothing.
     private func follow(_ c: FrameCursor?) {
-        let want = c?.blinks == true && style.focused && window != nil
-        if want, blink == nil { blink = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.style.cursorShown.toggle() } } }
-        else if !want, let b = blink { b.invalidate(); blink = nil; Task { self.style.cursorShown = true } }
+        let text = choices.blinkText && frameNow.lines.contains { $0.cells.contains { $0.marks.contains(.blink) } }, want = (c?.blinks == true || text) && style.focused && window != nil; steady = c?.blinks != true; textBlinks = text
+        if want, blink == nil { blink = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: true) { [weak self] _ in MainActor.assumeIsolated { guard let v = self else { return }; v.phase.toggle(); var s = v.style; s.cursorShown = v.steady || v.phase; s.blinkingShown = !v.textBlinks || v.phase; v.style = s } } }
+        else if !want, let b = blink { b.invalidate(); blink = nil; phase = true; Task { self.style.cursorShown = true; self.style.blinkingShown = true } }
     }
 
     // MARK: Keys
@@ -59,7 +62,18 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     }
     /// Control letters and the private numbers of arrows and function keys are not text.
     static func words(_ s: String?) -> String { guard let s, let v = s.unicodeScalars.first?.value, v >= 32, v != 127, !(0xf700...0xf8ff).contains(v) else { return "" }; return s }
+    /// The keys of an event in the form that shortcuts are kept in.
+    static func shortcut(_ e: NSEvent) -> Shortcut {
+        var m: Shortcut.Mods = []; let f = e.modifierFlags; if f.contains(.shift) { m.insert(.shift) }; if f.contains(.control) { m.insert(.control) }; if f.contains(.option) { m.insert(.option) }; if f.contains(.command) { m.insert(.command) }
+        return Shortcut(Shortcut.named.first { $0.code == e.keyCode }?.name ?? (e.characters(byApplyingModifiers: []) ?? "").lowercased(), m)
+    }
     public override func keyDown(with e: NSEvent) {
+        if marked.isEmpty, let r = choices.keys.first(where: { !$0.key.isEmpty && $0.key == Self.shortcut(e) }) { raw(r.bytes); return }
+        if marked.isEmpty, e.keyCode == 51, choices.deleteSendsControlH, e.modifierFlags.intersection([.command, .option, .control]).isEmpty { raw(Data([8])); return }
+        if marked.isEmpty, choices.optionIsMeta, e.modifierFlags.contains(.option), !e.modifierFlags.contains(.command) {
+            let plain = e.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0, t = e.characters(byApplyingModifiers: e.modifierFlags.intersection(.shift)) ?? ""
+            put(KeyPress(e.isARepeat ? .again : .press, keyCode: e.keyCode, mods: Self.mods(e.modifierFlags), text: Self.words(t), plain: plain < 0xf700 ? plain : 0)); return
+        }
         let was = marked; typed = ""; interpretKeyEvents([e]); let t = typed ?? ""; typed = nil
         if !marked.isEmpty || (!was.isEmpty && t.isEmpty) { return } // still composing, or the composition was given up
         if !was.isEmpty { type(t); return }
@@ -68,10 +82,18 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     }
     public override func keyUp(with e: NSEvent) { let plain = e.characters(byApplyingModifiers: [])?.unicodeScalars.first?.value ?? 0; if let d = feed?.use({ $0.encode(KeyPress(.release, keyCode: e.keyCode, mods: Self.mods(e.modifierFlags), plain: plain < 0xf700 ? plain : 0)) }) { feed?.send(d) } }
     private func put(_ k: KeyPress) {
-        guard let d = feed?.use({ e -> Data in let d = e.encode(k); if !d.isEmpty { e.clearSelection(); e.scroll(.bottom) }; return d }), !d.isEmpty else { return }
-        style.cursorShown = true; feed?.send(d); refresh()
+        guard let d = feed?.use({ e -> Data in let d = e.encode(k); if !d.isEmpty { e.clearSelection(); if choices.scrollOnInput { e.scroll(.bottom) } }; return d }), !d.isEmpty else { return }
+        style.cursorShown = true; feed?.send(k.text.isEmpty ? d : guarded(d)); refresh()
     }
-    public func type(_ s: String) { guard !s.isEmpty else { return }; _ = feed?.use { $0.clearSelection(); $0.scroll(.bottom) }; feed?.send(Data(s.utf8)); refresh() }
+    /// Some old programs take letters outside ASCII only after a Control-V.
+    private func guarded(_ d: Data) -> Data { choices.escapeNonASCII && d.contains { $0 > 127 } ? Data(d.flatMap { $0 > 127 ? [22, $0] : [$0] }) : d }
+    private func raw(_ d: Data) { guard !d.isEmpty else { return }; _ = feed?.use { $0.clearSelection(); if choices.scrollOnInput { $0.scroll(.bottom) } }; feed?.send(d); refresh() }
+    /// The bell, for eyes.
+    public func flash() {
+        let v = NSView(frame: bounds); v.wantsLayer = true; v.layer?.backgroundColor = NSColor(hex: frameNow.colors.text).withAlphaComponent(0.22).cgColor; v.autoresizingMask = [.width, .height]; addSubview(v)
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.22; v.animator().alphaValue = 0 } completionHandler: { MainActor.assumeIsolated { v.removeFromSuperview() } }
+    }
+    public func type(_ s: String) { raw(guarded(Data(s.utf8))) }
     public func interrupt() { type("\u{3}") }
 
     // MARK: Text input
@@ -100,7 +122,7 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     private func inside(_ p: (column: Double, row: Double)) -> (column: Int, row: Int) { (min(max(0, frameNow.columns - 1), Int(p.column)), min(max(0, frameNow.rows - 1), Int(p.row))) }
     /// Programs that read the mouse get it. Shift always selects text instead.
     private func tell(_ k: MouseMove.Kind, _ b: MouseMove.Button, _ e: NSEvent) -> Bool {
-        guard !e.modifierFlags.contains(.shift) else { return false }; let p = place(e), c = renderer.cell
+        guard choices.programsGetMouse, !e.modifierFlags.contains(.shift) else { return false }; let p = place(e), c = renderer.cell
         guard let d = feed?.use({ t in t.wantsMouse ? t.encode(MouseMove(k, b, column: p.column, row: p.row, mods: Self.mods(e.modifierFlags)), cellWidth: Int(c.width.rounded()), cellHeight: Int(c.height.rounded())) : nil }), let d else { return false }; feed?.send(d); return true
     }
     public override func mouseDown(with e: NSEvent) {
@@ -114,14 +136,14 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
         if by != 0 { let before = frameNow.offset; feed?.use { $0.scroll(.by(by)) }; _ = feed?.use { $0.update(&frameNow) }; a.row -= frameNow.offset - before; anchor = a }
         let p = inside(place(e)), from = (column: a.column, row: min(max(0, frameNow.rows - 1), max(0, a.row))); feed?.use { $0.select(from: from, to: p, step) }; refresh()
     }
-    public override func mouseUp(with e: NSEvent) { if pressed == .left { _ = tell(.release, .left, e); pressed = .none } }
+    public override func mouseUp(with e: NSEvent) { if pressed == .left { _ = tell(.release, .left, e); pressed = .none } else if choices.copyOnSelect { copy(nil) } }
     public override func rightMouseDown(with e: NSEvent) { if !tell(.press, .right, e) { super.rightMouseDown(with: e) } }
     public override func rightMouseUp(with e: NSEvent) { if !tell(.release, .right, e) { super.rightMouseUp(with: e) } }
     public override func scrollWheel(with e: NSEvent) {
         wheel += e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / renderer.cell.height : e.scrollingDeltaY * 3
         let n = Int(wheel); guard n != 0 else { return }; wheel -= Double(n)
-        if feed?.use({ $0.wantsMouse }) == true, !e.modifierFlags.contains(.shift) { for _ in 0..<min(abs(n), 20) { _ = tell(.press, n > 0 ? .wheelUp : .wheelDown, e) }; return }
-        if feed?.use({ $0.onAlternateScreen && $0.mode(.alternateScroll) }) == true { let k = KeyPress(keyCode: n > 0 ? 126 : 125); if let d = feed?.use({ $0.encode(k) }) { for _ in 0..<min(abs(n), 20) { feed?.send(d) } }; return }
+        if choices.programsGetMouse, feed?.use({ $0.wantsMouse }) == true, !e.modifierFlags.contains(.shift) { for _ in 0..<min(abs(n), 20) { _ = tell(.press, n > 0 ? .wheelUp : .wheelDown, e) }; return }
+        if choices.scrollFullScreen, feed?.use({ $0.onAlternateScreen && $0.mode(.alternateScroll) }) == true { let k = KeyPress(keyCode: n > 0 ? 126 : 125); if let d = feed?.use({ $0.encode(k) }) { for _ in 0..<min(abs(n), 20) { feed?.send(d) } }; return }
         feed?.use { $0.scroll(.by(-n)) }; refresh()
     }
     public override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
@@ -135,13 +157,19 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     @objc public func paste(_ s: Any?) {
         guard let t = NSPasteboard.general.string(forType: .string), !t.isEmpty else { return }
         // Without bracketed paste every line break is a Return, so the person decides first.
-        if t.contains(where: \.isNewline), feed?.use({ $0.mode(.bracketedPaste) }) == false, let w = window {
+        if choices.checkPaste, t.contains(where: \.isNewline), !choices.bracketedPaste || feed?.use({ $0.mode(.bracketedPaste) }) == false, let w = window {
             let a = NSAlert(); a.messageText = "Paste \(t.split(whereSeparator: \.isNewline).count) lines?"; a.informativeText = "This program treats each line break as Return, so every line may run at once."; a.addButton(withTitle: "Paste"); a.addButton(withTitle: "Cancel")
             a.beginSheetModal(for: w) { r in MainActor.assumeIsolated { if r == .alertFirstButtonReturn { self.insert(t) } } }; return
         }
         insert(t)
     }
-    private func insert(_ t: String) { if let d = feed?.use({ e -> Data in e.clearSelection(); e.scroll(.bottom); return e.encodePaste(t) }) { feed?.send(d); refresh() } }
+    private func insert(_ t: String) {
+        if !choices.bracketedPaste || (!choices.pasteReturns && feed?.use({ $0.mode(.bracketedPaste) }) == false) {
+            let lines = t.replacingOccurrences(of: "\r\n", with: "\n"), plain = String(String.UnicodeScalarView(lines.unicodeScalars.filter { $0.value >= 32 && $0.value != 127 || $0 == "\n" || $0 == "\t" }))
+            raw(Data((choices.pasteReturns ? plain.replacingOccurrences(of: "\n", with: "\r") : plain).utf8)); return
+        }
+        if let d = feed?.use({ e -> Data in e.clearSelection(); e.scroll(.bottom); return e.encodePaste(t) }) { feed?.send(d); refresh() }
+    }
     @objc public override func selectAll(_ s: Any?) { feed?.use { $0.selectAll() }; refresh() }
 
     // MARK: VoiceOver
@@ -153,16 +181,20 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
 }
 extension NSColor { convenience init(hex v: UInt32) { let (r, g, b) = Shade.parts(v); self.init(srgbRed: r, green: g, blue: b, alpha: 1) } }
 
-struct TerminalPane: NSViewRepresentable {
-    let model: AppModel
+/// One session's screen. Everything the person chose for it is handed over here, so a change shows at once.
+struct TerminalSurface: NSViewRepresentable {
+    let model: AppModel, id: String
     func makeNSView(context: Context) -> NSView {
-        guard let v = try? TerminalView(font: model.font, colors: model.theme.terminal, still: model.still) else { return NSTextField(labelWithString: "This Mac has no Metal graphics.") }
-        model.terminal = v; return v
+        let p = model.profile(of: id); guard let v = try? TerminalView(font: model.font(of: p), colors: model.colors(of: p), still: model.still && !model.live) else { return NSTextField(labelWithString: "This Mac has no Metal graphics.") }
+        return v
     }
     func updateNSView(_ n: NSView, context: Context) {
-        guard let v = n as? TerminalView else { return }; let new = v.feed !== model.feed
-        v.feed = model.feed; if v.renderer.font.size != model.font.size || v.renderer.font.name != model.font.name { v.use(font: model.font) }
-        v.style.ligatures = model.settings.ligatures; if v.frameNow.colors != model.theme.terminal { v.frameNow.colors = model.theme.terminal; v.refresh() }
-        if new, !model.still { Task { v.window?.makeFirstResponder(v) } }
+        guard let v = n as? TerminalView else { return }; let new = v.feed !== model.feeds[id], p = model.profile(of: id), f = model.font(of: p), c = model.colors(of: p), m = model, me = id
+        model.terminals.setObject(v, forKey: id as NSString); v.onFocus = { m.focused(me) }; v.choices = p
+        if !v.renderer.font.matches(f) { v.use(font: f) }
+        var s = v.style; s.ligatures = p.ligatures; s.boldFont = p.boldFont; s.padding = p.padding; s.contrast = p.contrast; s.opacity = model.inFront ? p.opacity : min(p.opacity, p.inactiveOpacity); if !p.image.isEmpty { s.opacity = min(s.opacity, 0.85) }; if v.style != s { v.style = s }
+        if v.frameNow.colors != c { v.frameNow.colors = c; v.refresh() }
+        v.feed = model.feeds[id]
+        if new, !model.still || model.live, model.book.chosen == id { Task { v.window?.makeFirstResponder(v) } }
     }
 }

@@ -8,7 +8,9 @@ public final class SessionMirror: @unchecked Sendable {
     public let id: String
     private let queue: DispatchQueue, wire: Wire, view: Bool, scrollback: Int, onEvent: @Sendable (Event) -> Void
     private var engine: GhosttyEngine?, colors: TerminalColors, next: UInt64 = 0, current: SessionStatus?, held = false
-    private var alive = true
+    private var alive = true, look: Look?
+    /// How this window shows the session. It is given again to every new copy of the screen.
+    public struct Look: Equatable, Sendable { public var engine = EngineLook(), cursor = CursorChoice.block, blinks = false, scrollback: Int? = 100_000; public init() {} }
 
     /// onEvent is called on the mirror's own queue.
     public init(id: String, places: Places, app: String, view: Bool = true, colors: TerminalColors = Theme.dark.terminal, scrollback: Int = 100_000, readsCopies: Bool = true, onEvent: @escaping @Sendable (Event) -> Void) throws {
@@ -33,7 +35,7 @@ public final class SessionMirror: @unchecked Sendable {
                     guard let n = body.number(at: 0), body.count >= 8 + Int(n) else { return }; let s = try JSONDecoder().decode(GridSize.self, from: Data(body.dropFirst(8).prefix(Int(n))))
                     let e = try GhosttyEngine(columns: s.columns, rows: s.rows, scrollback: scrollback, colors: colors); e.write(Data(body.dropFirst(8 + Int(n)))); engine = e
                 }
-                next = at; onEvent(.changed)
+                dress(); next = at; onEvent(.changed)
             } catch { engine = nil; onEvent(.closed); wire.close() }
         case .output:
             guard let at = d.number(at: 0), let e = engine else { return }
@@ -53,6 +55,8 @@ public final class SessionMirror: @unchecked Sendable {
     public func send(_ d: Data) { guard !d.isEmpty else { return }; queue.async { self.wire.send(.keys, d) } }
     public func resize(_ s: GridSize) { queue.async { self.wire.send(.size, json: s) } }
     public func setColors(_ c: TerminalColors) { queue.async { self.colors = c; self.engine?.setColors(c); self.wire.send(.colors, json: c); self.onEvent(.changed) } }
+    public func setLook(_ l: Look) { queue.async { guard l != self.look else { return }; self.look = l; self.dress(); self.onEvent(.changed) } }
+    private func dress() { guard let e = engine, let l = look else { return }; e.look = l.engine; e.setCursor(l.cursor, blinks: l.blinks); e.limitScrollback(l.scrollback) }
     public func restart() { queue.async { self.wire.send(.restart) } }
     public func end() { queue.async { self.wire.send(.end) } }
     public func clear() { queue.async { self.wire.send(.clear) } }

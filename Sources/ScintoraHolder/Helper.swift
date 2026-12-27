@@ -59,6 +59,8 @@ public enum Helper {
         launchctl("bootout", "gui/\(getuid())/\(p.label)"); _ = try? AgentClient(p).ask(.init(.stop), wait: 1)
         for _ in 0..<60 { guard (try? AgentClient(p)) != nil else { return }; usleep(50_000) }
     }
+    /// Puts the login item in place again. Sessions have processes of their own and go on meanwhile.
+    public static func restart(bundled: URL?, places: Places) throws { stop(places); if let bundled { try ensure(bundled: bundled, places: places) } else { throw HolderError("The helper is missing from the app.") } }
     /// Ends every session and takes the login item and the helper away. Only for the button that says so.
     public static func remove(_ p: Places) {
         if let c = try? AgentClient(p), let l = try? c.ask(.init(.list)) { for s in l.sessions { _ = try? AgentClient(p).ask(.init(.remove, id: s.id)) } }

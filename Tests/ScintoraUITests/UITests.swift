@@ -25,8 +25,20 @@ private final class Tape: TerminalFeed {
     @Test func theGridFollowsTheView() throws { let (v, t) = try stage(); let c = v.renderer.cell; #expect(t.sizes.last?.columns == Int((816 - 16) / c.width)); #expect(t.sizes.last?.rows == Int((424 - 16) / c.height)); let n = t.sizes.count; v.setFrameSize(NSSize(width: 817, height: 424)); #expect(t.sizes.count == n) }
     @Test func typingLeavesScrollbackAndSelection() throws { let (v, t) = try stage(); for i in 0..<200 { t.e.write(Data("line \(i)\r\n".utf8)) }; t.e.scroll(.top); t.e.selectAll(); v.keyDown(with: key("x", 7)); var f = ScreenFrame(colors: Theme.dark.terminal); t.e.update(&f); #expect(!f.scrolledBack); #expect(t.e.selectedText() == nil) }
     @Test func questionsNameTheRunningProgram() {
-        let m = AppModel(store: Preferences(UserDefaults(suiteName: "app.scintora.tests")!), macName: "Test", still: true); var s = SessionStatus(info: SessionInfo(id: "abcd", name: "Work"), state: .running); s.program = "btop"; m.status["abcd"] = s; m.book.add("abcd")
+        let m = AppModel(macName: "Test", still: true); var s = SessionStatus(info: SessionInfo(id: "abcd", name: "Work"), state: .running); s.program = "btop"; m.status["abcd"] = s; m.book.add("abcd")
         #expect(m.words(.restart("abcd")).title == "Restart “Work”?"); #expect(m.words(.delete("abcd")).text.contains("btop is running")); #expect(m.nextName() == "Shell"); m.status["abcd"]?.info.name = "Shell"; #expect(m.nextName() == "Shell 2")
-        m.settings.theme = .system; m.macIsDark = false; #expect(m.theme.id == "light"); m.macIsDark = true; #expect(m.theme.id == "dark"); m.settings.fontSize = 15; #expect(m.font.size == 15)
+        m.settings.general.theme = .system; m.macIsDark = false; #expect(m.theme.id == "light"); m.macIsDark = true; #expect(m.theme.id == "dark"); m.book.chosen = "abcd"; m.settings.profiles[0].fontSize = 15; #expect(m.font(of: m.profile(of: "abcd")).size == 15); m.resize(1); #expect(m.settings.profiles[0].fontSize == 16)
     }
+    @Test func choicesOfAProfileReachTheKeys() throws {
+        let (v, t) = try stage(); v.choices.deleteSendsControlH = true; v.keyDown(with: key("\u{7f}", 51)); #expect(t.take() == "\u{8}"); v.choices.keys = [KeyRule(key: Shortcut("f5"), text: #"\e[99~"#)]; v.keyDown(with: key("\u{f708}", 96, .function)); #expect(t.take() == "\u{1b}[99~")
+        t.e.look.optionIsMeta = true; v.choices.optionIsMeta = true; v.keyDown(with: key("∫", 11, .option, plain: "b")); #expect(t.take() == "\u{1b}b"); v.choices.escapeNonASCII = true; v.type("é"); #expect(t.sent == Data([22, 0xc3, 22, 0xa9]))
+    }
+    @Test func anythingChangedShowsAtOnce() throws {
+        let m = AppModel(macName: "T", still: true); var p = m.edited; p.opacity = 0.5; p.padding = 20; p.lineHeight = 1.5; m.edited = p; #expect(m.profile(of: nil).opacity == 0.5); #expect(m.font(of: m.edited).cell.height > m.font(of: Profile()).cell.height); let v = try TerminalView(font: m.font(of: p), colors: m.colors(of: p), still: true); v.style.opacity = p.opacity; #expect(!v.isOpaque)
+    }
+    @Test func askingOnlyWhenWanted() {
+        let m = AppModel(macName: "T", still: true); var s = SessionStatus(info: SessionInfo(id: "abcd", name: "W"), state: .running); s.program = "zsh"; m.status["abcd"] = s; m.book.add("abcd"); #expect(m.needsAsking("abcd")); m.settings.profiles[0].ask = .unlessListed; #expect(!m.needsAsking("abcd")); m.status["abcd"]?.program = "vim"; #expect(m.needsAsking("abcd")); m.settings.profiles[0].ask = .never; m.propose(.delete("abcd")); #expect(m.question == nil); #expect(m.status["abcd"] == nil)
+        m.status["abcd"] = s; m.book.add("abcd"); m.status["abcd"]?.folder = "/a/b"; #expect(m.title([.name, .folder, .program, .shortcut], "abcd") == "W · b · zsh · ⌘1")
+    }
+    @Test func everySettingCanBeFound() { for q in ["btop", "blur", "scrollback", "option meta", "shortcut", "env", "uninstall"] { #expect(!Place.find(q).isEmpty, "\(q)") }; for s in SettingsSection.allCases { #expect(Place.all.contains { $0.section == s }, "\(s)") } }
 }

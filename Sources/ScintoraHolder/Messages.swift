@@ -31,10 +31,14 @@ public struct SessionStatus: Codable, Equatable, Sendable, Identifiable {
     public var restarts = 0
     public var viewers: [Viewer] = []
     public var helper = "", protocolVersion = HolderProtocol.version
+    /// When its text was saved, if the session came back after the Mac restarted.
+    public var restored: Date?
+    /// A command from before the restart that was put at the prompt and still waits for Return.
+    public var placed: String?
     public init(info: SessionInfo, state: State) { self.info = info; self.state = state }
 }
 public struct AgentAsk: Codable, Sendable {
-    public enum What: String, Codable, Sendable { case hello, list, open, remove, rename, stop }
+    public enum What: String, Codable, Sendable { case hello, list, open, remove, rename, change, stop }
     public var what: What, session: SessionInfo?, id: String?, name: String?, size: GridSize?
     public init(_ what: What, session: SessionInfo? = nil, id: String? = nil, name: String? = nil, size: GridSize? = nil) { self.what = what; self.session = session; self.id = id; self.name = name; self.size = size }
 }
