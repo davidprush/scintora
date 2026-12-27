@@ -24,6 +24,8 @@ public struct Suggestion: Equatable, Sendable, Identifiable {
 }
 
 public struct Suggester: Sendable {
+    /// The line is for another Mac, so the folders of this one say nothing about it.
+    public var isElsewhere = false
     public var index: CommandIndex, past: [PastCommand], folder: String, home: String, now: Date
     public init(index: CommandIndex, past: [PastCommand] = [], folder: String, home: String = NSHomeDirectory(), now: Date = .now) { self.index = index; self.past = past; self.folder = folder; self.home = home; self.now = now }
 
@@ -43,7 +45,7 @@ public struct Suggester: Sendable {
         if !asked, at < u.count, ![32, 10, 9, 0x7c, 0x3b, 0x26, 0x29, 0x3e].contains(u[at]) { return [] } // in the middle of a word only when asked
         let all = Shell.tokens(before); var word = ShellToken(.word, at..<at, ""), head = all
         if let l = all.last { if l.kind == .comment { return [] }; if l.kind == .word, l.range.upperBound == at { word = l; head.removeLast() } }
-        if let i = word.inner.last, word.open == nil, before.hasSuffix(i.text), !i.text.isEmpty { return Suggester(index: index, past: [], folder: folder, home: home, now: now).suggest(i.text, caret: i.text.utf16.count, asked: asked, most: most).map { var x = $0; let by = at - i.text.utf16.count; x.range = x.range.lowerBound + by..<x.range.upperBound + by; return x } }
+        if let i = word.inner.last, word.open == nil, before.hasSuffix(i.text), !i.text.isEmpty { var s = Suggester(index: index, past: [], folder: folder, home: home, now: now); s.isElsewhere = isElsewhere; return s.suggest(i.text, caret: i.text.utf16.count, asked: asked, most: most).map { var x = $0; let by = at - i.text.utf16.count; x.range = x.range.lowerBound + by..<x.range.upperBound + by; return x } }
         // The words of the command that the caret is in.
         var cut = head.startIndex; for (i, t) in head.enumerated() where t.kind == .sign && !t.text.contains(">") && !t.text.contains("<") { cut = i + 1 }
         var mine = Array(head[cut...]); while let f = mine.first, Shell.isAssignment(f) || !f.isQuoted && Shell.openers.contains(f.text) || ["sudo", "command", "exec", "nohup", "time", "env", "xargs"].contains(f.text) && !(word.text.hasPrefix("-")) { mine.removeFirst() }
@@ -85,7 +87,7 @@ public struct Suggester: Sendable {
 
     public static func ago(_ d: Date, _ now: Date) -> String { let s = now.timeIntervalSince(d); if s < 60 { return "just now" }; let (n, w) = s < 3600 ? (s / 60, "minute") : s < 86400 ? (s / 3600, "hour") : s < 86400 * 30 ? (s / 86400, "day") : s < 86400 * 365 ? (s / 86400 / 30, "month") : (s / 86400 / 365, "year"); return "\(Int(n)) \(w)\(Int(n) == 1 ? "" : "s") ago" }
     private func files(_ w: ShellToken, foldersOnly: Bool) -> [Suggestion] {
-        guard !w.varies else { return [] }; let t = w.text, cut = t.lastIndex(of: "/").map { t.index(after: $0) } ?? t.startIndex, above = String(t[..<cut]), name = String(t[cut...]); if t == "~" { return [Suggestion(.folder, "~/", "your home folder", insert: "~/", range: w.range, score: 500)] }
+        guard !w.varies, !isElsewhere else { return [] }; let t = w.text, cut = t.lastIndex(of: "/").map { t.index(after: $0) } ?? t.startIndex, above = String(t[..<cut]), name = String(t[cut...]); if t == "~" { return [Suggestion(.folder, "~/", "your home folder", insert: "~/", range: w.range, score: 500)] }
         let real = above.isEmpty ? folder : above.hasPrefix("~/") ? home + above.dropFirst(1) : above.hasPrefix("/") ? above : folder + "/" + above; guard !real.isEmpty else { return [] }
         let root = URL(fileURLWithPath: real, isDirectory: true), all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])) ?? []; var out: [Suggestion] = []
         for f in all.prefix(4000) {
@@ -99,8 +101,9 @@ public struct Suggester: Sendable {
         return out
     }
     /// Names from the person's SSH settings. Patterns and what is included from elsewhere are left out.
-    private func hosts() -> [String] { ((try? String(contentsOfFile: home + "/.ssh/config", encoding: .utf8)) ?? "").split(separator: "\n").flatMap { l -> [String] in let w = l.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map(String.init); return w.first?.lowercased() == "host" ? w.dropFirst().filter { !$0.contains("*") && !$0.contains("?") && !$0.hasPrefix("!") } : [] } }
+    private func hosts() -> [String] { isElsewhere ? [] : ((try? String(contentsOfFile: home + "/.ssh/config", encoding: .utf8)) ?? "").split(separator: "\n").flatMap { l -> [String] in let w = l.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map(String.init); return w.first?.lowercased() == "host" ? w.dropFirst().filter { !$0.contains("*") && !$0.contains("?") && !$0.hasPrefix("!") } : [] } }
     private func branches() -> [String] {
+        if isElsewhere { return [] }
         var at = URL(fileURLWithPath: folder, isDirectory: true); let fm = FileManager.default; var git: URL?
         for _ in 0..<40 { let g = at.appending(path: ".git"); var isFolder: ObjCBool = false; if fm.fileExists(atPath: g.path, isDirectory: &isFolder) { if isFolder.boolValue { git = g } else if let s = try? String(contentsOf: g, encoding: .utf8), s.hasPrefix("gitdir: ") { let p = s.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines), d = URL(fileURLWithPath: p, relativeTo: at); git = (try? String(contentsOf: d.appending(path: "commondir"), encoding: .utf8)).map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespacesAndNewlines), relativeTo: d) } ?? d }; break }; if at.path == "/" { break }; at = at.deletingLastPathComponent() }
         guard let g = git else { return [] }; var out = Set<String>(); let heads = g.appending(path: "refs/heads").standardizedFileURL

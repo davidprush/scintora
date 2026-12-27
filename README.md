@@ -4,12 +4,14 @@ A native terminal for Apple Silicon Macs whose sessions keep running when the ap
 
 Swift, SwiftUI and Metal. MIT licence. macOS 15 or later.
 
-> This is version 0.3.0. Sessions shared live between Macs are planned and are not in it yet. Their page in Settings says so.
+> This is version 0.4.0, a test version. Sharing between Macs is tested with simulated cables on one Mac, not yet between two real ones.
 
 ## What it does
 
 - **Sessions stay.** Quit, crash or update the app and your shells, builds and monitors go on. Open it again and the same screen and scrollback are there.
 - **They come back after a restart of the Mac.** Restarting ends every program, so Scintora saves the text and what was running. Sessions return with their scrollback in the same folder. btop, top and htop start again. Any other command is put at the prompt and waits for you to press Return.
+- **The same session on all your Macs.** Pair two Macs with six digits, and each lists the other's sessions under its name. Both see the same screen, scrollback, title and folder, and you can type on either.
+- **It stays when a cable doesn't.** Scintora keeps every link between two Macs open, uses the best one, and moves on when it stops: Thunderbolt, then Ethernet, then Wi-Fi, or your own order. No line is lost and nothing starts again.
 - **Nothing ends by accident.** Only Restart and Delete end a program. Both name it and ask first.
 - **A prompt bar like any Mac text field.** Click anywhere in the line, select, undo, and write several lines. Programs that use the whole screen get all of it, and what you type goes straight to them.
 - **Suggestions** for programs, options, files, folders and lines you used before, in a list at the cursor.
@@ -28,7 +30,7 @@ Swift, SwiftUI and Metal. MIT licence. macOS 15 or later.
 
 To update, drag the new version over the old one. Sessions keep running.
 
-To remove it, choose **Settings › End All and Remove…** first. That ends every session and takes the login item away. Then put the app in the Trash.
+To remove it, choose **Settings › End All and Remove…** first. That ends every session, forgets paired Macs and takes the login item away. Then put the app in the Trash.
 
 ## Keys
 
@@ -48,6 +50,24 @@ To remove it, choose **Settings › End All and Remove…** first. That ends eve
 | ⌘. | Interrupt the program |
 | ⌘+ ⌘- ⌘0 | Text size |
 | Shift-drag | Select text while a program uses the mouse |
+
+## Other Macs
+
+1. Open **Macs › Pair a Mac** on both Macs. Each finds the other with Bonjour. If it does not, type the address and port.
+2. Both show the same six digits. Compare them, and choose **They Match** on both. If the digits differ, something is between the two Macs, so choose **They Differ**.
+3. The other Mac's sessions are now in the sidebar, and you can type at once.
+
+macOS may ask on each Mac whether Scintora may use the local network and accept connections. An ad-hoc signature changes with every build, so it may ask again after an update.
+
+**What each Mac may do here** is set per Mac on the Macs page: type, ask first, or only watch. **Revoke** ends its access at once, and it can't come back without pairing again. A paired Mac that may type can do whatever you can do in a terminal, so pair only your own. Private sessions are never shown to other Macs.
+
+**Links.** Every link that both Macs have is open and checked all the time. When one stops, the next one takes over: at once for a pulled cable, and after about 0.6 seconds for a link that just goes silent. Messages are numbered and kept until the other Mac has them, so what was on its way is sent again. A better link is used again when it has proved steady. When no link is left, sessions keep running on their Mac, and the other shows that it is reconnecting.
+
+**The size** of a shared session follows the Mac you type on. The line in the prompt bar is shared too, as you type it.
+
+**Encryption.** Everything between Macs is encrypted with keys that only the two Macs have (Noise XX with Curve25519, ChaCha20-Poly1305 and SHA-256). The six digits are fixed before either Mac can see them, so someone in between gets one guess in a million. This Mac's key and the list of paired Macs are in `~/Library/Application Support/Scintora/network`, in files only your account can read. No port is open until you pair a Mac.
+
+Suggestions of files and folders are only for sessions on this Mac.
 
 ## Models on your Mac
 
@@ -104,13 +124,14 @@ scripts/check_private.sh         # nothing private in the files or history
 | ScintoraEngine | Terminal behaviour behind one protocol |
 | ScintoraRender | Metal cells, glyph atlas, fonts |
 | ScintoraAI | Finds local models and talks to them, suggestions, and the check for risky commands. No windows |
+| ScintoraNet | Pairing, encryption, all links to other Macs and what happens when one stops. No windows |
 | CScintoraPTY | Starts a program that owns its terminal |
-| ScintoraHolder | Pseudo-terminals, the per-session process, its protocol and the login item |
+| ScintoraHolder | Pseudo-terminals, the per-session process, its protocol, the login item, and what other Macs may do |
 | ScintoraUI | The window and the terminal view |
 
 ## Privacy
 
-No account and no telemetry. Scintora talks to the model programs on your Mac, and to another address only if you typed it in. Keys for such servers are in the macOS keychain. Nothing else uses the network.
+No account and no telemetry. Scintora talks to the model programs on your Mac, and to another address only if you typed it in. Keys for such servers are in the macOS keychain. When you pair Macs, they talk to each other directly, encrypted, with no server in between, and each shows its name on the local network. Nothing else uses the network.
 
 ## Licence
 

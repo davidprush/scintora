@@ -19,13 +19,14 @@ struct PromptBar: View {
                 if p.willAsk { Chip("ASK", t.plum).transition(.opacity) } else { Text("❯").font(.system(size: 13, weight: .bold, design: .monospaced)).foregroundStyle(Color(hex: bad ? t.bad : p.isReady || p.isAsking ? t.good : t.muted)).accessibilityHidden(true) }
                 // The field stays while a model writes, so that it keeps the keyboard, Escape and what Undo knows.
                 PromptField(model: model, p: p, tall: $tall).frame(height: tall).opacity(p.isAsking ? 0 : 1).alignmentGuide(.firstTextBaseline) { _ in 14 }.overlay(alignment: .topLeading) { if p.isAsking { Text(p.coming.isEmpty ? "Writing a command…" : p.coming).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color(hex: t.text2)).lineLimit(1).truncationMode(.head) } }.overlay(alignment: .leading) { if p.text.isEmpty, !p.isAsking { Text(hint).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.muted)).lineLimit(1).allowsHitTesting(false).padding(.leading, 1).accessibilityHidden(true) } }
+                if let who = p.typist, !p.isAsking { Text("typed on \(who)").font(.system(size: 10.5, weight: .semibold)).lineLimit(1).foregroundStyle(Color(hex: t.dark ? 0x1c1c1e : 0xffffff)).padding(.horizontal, 7).padding(.vertical, 2).background(Color(hex: t.warn), in: RoundedRectangle(cornerRadius: t.native ? 5 : 2)) }
                 side
             }
             under
         }.padding(.horizontal, 11).padding(.vertical, 8).background { ZStack { Backing(.panel); Color(hex: tone).opacity(bad ? (t.dark ? 0.16 : 0.08) : t.dark ? 0.11 : 0.06) } }.clipShape(shape).overlay(shape.strokeBorder(Color(hex: tone).opacity(bad ? 0.75 : 0.5), lineWidth: 1))
             .opacity(p.isReady || p.isAsking ? 1 : 0.7).padding(.horizontal, 8).padding(.bottom, 8).accessibilityElement(children: .contain).accessibilityLabel("Prompt")
     }
-    private var hint: String { if !program.isEmpty { return "\(program) is running. What you type goes to it." }; if model.status[id]?.placed != nil { return "Return runs the command that waits above" }; return p.isReady ? "Type a command, or say what you want in plain English" : "" }
+    private var hint: String { if model.isQuiet(id) { return "Waiting for the other Mac. Nothing you type is sent." }; if !program.isEmpty { return "\(program) is running. What you type goes to it." }; if model.status[id]?.placed != nil { return "Return runs the command that waits above" }; return p.isReady ? "Type a command, or say what you want in plain English" : "" }
 
     @ViewBuilder private var top: some View {
         switch p.phase {
@@ -47,7 +48,7 @@ struct PromptBar: View {
         if !p.risks.isEmpty {
             let hard = p.isBlocked
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(p.risks.prefix(3), id: \.self) { r in HStack(alignment: .firstTextBaseline, spacing: 6) { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Color(hex: hard ? t.bad : t.warn)); (Text(r.why).fontWeight(.semibold) + Text("  " + r.part).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(hex: t.muted))).lineLimit(1).truncationMode(.tail) } }
+                ForEach(p.risks.prefix(3), id: \.self) { r in HStack(alignment: .firstTextBaseline, spacing: 6) { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(Color(hex: hard ? t.bad : t.warn)); (Text(r.why).fontWeight(.semibold) + Text("  " + r.part).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color(hex: t.text2))).lineLimit(1).truncationMode(.tail) } }
                 if hard { Text(p.refused ? "Return does not run this. Press ⌘Return if you are sure." : "Needs ⌘Return. Return alone does not run it.").foregroundStyle(Color(hex: p.refused ? t.bad : t.text2)).fontWeight(p.refused ? .bold : .regular) }
             }.font(.system(size: 11.5)).foregroundStyle(Color(hex: t.text)).accessibilityElement(children: .combine)
         }

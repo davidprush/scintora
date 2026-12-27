@@ -4,7 +4,7 @@ import ScintoraCore
 import ScintoraEngine
 
 public final class SessionHolder: @unchecked Sendable {
-    private final class Guest { let wire: Wire; var hello: Hello?, stale = false; init(_ w: Wire) { wire = w } }
+    private final class Guest { let wire: Wire; var hello: Hello?, stale = false, size: GridSize?; init(_ w: Wire) { wire = w } }
     /// A window that has this much unread is given a whole new screen when it catches up.
     static let tooMuch = 8 << 20
     private let queue = DispatchQueue(label: "scintora.holder", qos: .userInteractive)
@@ -16,6 +16,9 @@ public final class SessionHolder: @unchecked Sendable {
     private var kept = Kept(), seen = Kept(), seenAt = Date.now, keeper: (any DispatchSourceTimer)?, savedAt = Date.distantPast, savedTo: UInt64 = .max, savedSize = 0
     /// Waits for the prompt: a command that is run there, or one that is only put there.
     private var typing: (line: String, run: Bool, since: Date)?, spoke = Date.now, placed: String?, restored: Date?
+    /// Whoever types decides how many columns and rows there are, because that is where somebody looks.
+    private weak var typist: Guest?
+    private var typedAt = Date.distantPast, draft: Draft?
     private let onLeave: () -> Void
 
     public init(id: String, places: Places, onLeave: @escaping () -> Void) throws {
@@ -134,12 +137,13 @@ public final class SessionHolder: @unchecked Sendable {
     private func hear(_ k: Kind, _ d: Data, _ g: Guest) {
         if k == .hello {
             guard let h = try? JSONDecoder().decode(Hello.self, from: d) else { g.wire.close(); return }
-            g.hello = h; g.wire.send(.welcome, json: status()); if h.view { show(g) }; tell(force: true); return
+            g.hello = h; g.wire.send(.welcome, json: status()); if h.view { show(g); if let d = draft { g.wire.send(.drafted, json: d) } }; tell(force: true); return
         }
         guard g.hello != nil else { g.wire.close(); return }
         switch k {
-        case .keys: pty?.write(d); if placed != nil, d.contains(where: { $0 == 13 || $0 == 3 || $0 == 21 }) { placed = nil; kept.line = ""; tell(force: true) }
-        case .size: if let s = try? JSONDecoder().decode(GridSize.self, from: d) { resize(GridSize(columns: s.columns, rows: s.rows, cellWidth: s.cellWidth, cellHeight: s.cellHeight)) }
+        case .keys: typed(g); pty?.write(d); if placed != nil, d.contains(where: { $0 == 13 || $0 == 3 || $0 == 21 }) { placed = nil; kept.line = ""; tell(force: true) }
+        case .size: if let x = try? JSONDecoder().decode(GridSize.self, from: d) { let s = GridSize(columns: x.columns, rows: x.rows, cellWidth: x.cellWidth, cellHeight: x.cellHeight); g.size = s; if typist == nil || typist === g || typist?.hello?.mac == g.hello?.mac || Date.now.timeIntervalSince(typedAt) > 10 { resize(s) } }
+        case .draft: if var x = try? JSONDecoder().decode(Draft.self, from: d), x.text.utf8.count < 100_000 { typed(g); x.mac = g.hello?.mac; draft = x.text.isEmpty ? nil : x; for o in guests where o !== g && o.hello?.view == true { o.wire.send(.drafted, json: x) } }
         case .colors: if let c = try? JSONDecoder().decode(TerminalColors.self, from: d), c.ansi.count == 16 { colors = c; engine.setColors(c) }
         case .restart: if let p = pty { startAgain = true; p.end() } else { restarts += 1; restored = nil; note("Restarted"); start() }
         case .end: leaving = true; if let p = pty { p.end() } else { leave() }
@@ -150,6 +154,7 @@ public final class SessionHolder: @unchecked Sendable {
         default: break
         }
     }
+    private func typed(_ g: Guest) { let at = Date.now; guard typist === g || at.timeIntervalSince(typedAt) > 1.5 else { return }; typist = g; typedAt = at; if let s = g.size { resize(s) } }
     private func show(_ g: Guest) {
         let at = Data(number: written)
         if g.hello?.engine == GhosttyEngine.library, let s = try? engine.snapshot() { g.wire.send(.screen, at, Data([0]), s) }
@@ -166,7 +171,7 @@ public final class SessionHolder: @unchecked Sendable {
         var s = SessionStatus(info: info, state: state); s.holderPID = getpid(); s.childPID = pty?.pid ?? 0
         if let p = pty { let f = p.front; s.atPrompt = f == p.pid; s.program = PTY.name(of: f > 0 ? f : p.pid); if s.program.isEmpty { s.program = PTY.name(of: p.pid) }; s.folder = PTY.folder(of: p.pid) }
         s.title = engine.title; s.size = size; s.written = written; s.restarts = restarts; s.helper = helper
-        s.viewers = guests.compactMap { g in g.hello.map { Viewer(app: $0.app, pid: $0.pid, view: $0.view) } }; s.restored = restored; s.placed = placed; return s
+        s.viewers = guests.compactMap { g in g.hello.map { Viewer(app: $0.app, pid: $0.pid, view: $0.view, mac: $0.mac) } }; s.restored = restored; s.placed = placed; return s
     }
     private func tell(force: Bool = false) {
         guard force || !guests.isEmpty else { return }

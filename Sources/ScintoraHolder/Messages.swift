@@ -1,6 +1,7 @@
 // What holders, the agent and the app say to each other. Fields are only ever added, so an old holder and a new app still understand each other.
 import Foundation
 import ScintoraCore
+import ScintoraNet
 
 public enum HolderProtocol { public static let version = 1 }
 
@@ -10,9 +11,13 @@ public struct Hello: Codable, Sendable {
     public var view: Bool
     /// The form of screen copy this app can read. Any other gets the same screen as ordinary output.
     public var engine: String
+    /// The name of the other Mac it comes from. Only the helper writes this, after the two Macs have proved who they are.
+    public var mac: String?
     public init(app: String, view: Bool, engine: String) { self.app = app; pid = getpid(); self.view = view; self.engine = engine }
 }
-public struct Viewer: Codable, Equatable, Sendable { public var app: String, pid: Int32, view: Bool }
+public struct Viewer: Codable, Equatable, Sendable { public var app: String, pid: Int32, view: Bool, mac: String?; public init(app: String, pid: Int32, view: Bool, mac: String? = nil) { self.app = app; self.pid = pid; self.view = view; self.mac = mac } }
+/// The line in the prompt bar while it is being typed, so that every window on the session shows it.
+public struct Draft: Codable, Equatable, Sendable { public var text: String, caret: Int, mac: String?; public init(_ text: String, caret: Int, mac: String? = nil) { self.text = text; self.caret = caret; self.mac = mac } }
 public struct GridSize: Codable, Equatable, Sendable {
     public var columns: Int, rows: Int, cellWidth: Int, cellHeight: Int
     public init(columns: Int, rows: Int, cellWidth: Int = 8, cellHeight: Int = 17) { self.columns = min(1000, max(2, columns)); self.rows = min(1000, max(1, rows)); self.cellWidth = cellWidth; self.cellHeight = cellHeight }
@@ -48,6 +53,16 @@ public struct AgentAnswer: Codable, Sendable {
     public var problem: String?
     public var pid: Int32 = 0, helper = "", launchd = false, version = HolderProtocol.version
     public var sessions: [SessionStatus] = []
+    /// What this Mac may do on the one that answers. Nil for the account's own app.
+    public var access: Access?
     public init() {}
 }
+/// What the window asks of the helper about other Macs.
+public struct NetAsk: Codable, Sendable {
+    public enum What: String, Codable, Sendable { case watch, openPairing, closePairing, pair, confirm, deny, revoke, access, connect, settings }
+    public var what: What, mac: String?, address: String?, access: Access?
+    public init(_ what: What, mac: String? = nil, address: String? = nil, access: Access? = nil) { self.what = what; self.mac = mac; self.address = address; self.access = access }
+}
+/// Where a stream to another Mac goes: to one of its sessions, or to its helper.
+struct Through: Codable { var mac: String, session: String? }
 struct Record: Codable { var info: SessionInfo, size: GridSize? }

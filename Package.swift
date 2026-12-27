@@ -20,13 +20,16 @@ let package = Package(
         // Starts a program that owns its terminal. Swift has no call for that.
         .target(name: "CScintoraPTY"),
         // Pseudo-terminals, the per-session holder, its protocol and the login item. No SwiftUI and no AI.
-        .target(name: "ScintoraHolder", dependencies: ["ScintoraCore", "ScintoraEngine", "CScintoraPTY"]),
+        .target(name: "ScintoraHolder", dependencies: ["ScintoraCore", "ScintoraEngine", "ScintoraNet", "CScintoraPTY"]),
+        // Links to other Macs: pairing, encryption, every port at once, and numbered messages that outlive a cable. No windows, no Metal, no pseudo-terminals.
+        .target(name: "ScintoraNet", dependencies: ["ScintoraCore"]),
         // Finds local models and talks to them, tells English from commands, completes, and says what is risky. No windows, no Metal, no pseudo-terminals.
         .target(name: "ScintoraAI"),
         // The window, themes and the AppKit terminal view.
-        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraAI", "ScintoraEngine", "ScintoraRender", "ScintoraHolder"]),
+        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraAI", "ScintoraEngine", "ScintoraRender", "ScintoraNet", "ScintoraHolder"]),
         .executableTarget(name: "ScintoraApp", dependencies: ["ScintoraUI"]),
-        .executableTarget(name: "scintora-holder", dependencies: ["ScintoraCore", "ScintoraHolder"]),
+        // Its Info.plist is part of the program, so that macOS can say why it asks for the local network.
+        .executableTarget(name: "scintora-holder", dependencies: ["ScintoraCore", "ScintoraHolder"], exclude: ["Info.plist"], linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", Context.packageDirectory + "/Sources/scintora-holder/Info.plist"])]),
         // Drives the update gate from scripts. It is never put in the app.
         .executableTarget(name: "scintora-gate", dependencies: ["ScintoraHolder"]),
         // Makes the pictures and the icon from invented sessions. It is never put in the app either.
@@ -35,6 +38,7 @@ let package = Package(
         .testTarget(name: "ScintoraEngineTests", dependencies: ["ScintoraEngine"]),
         .testTarget(name: "ScintoraRenderTests", dependencies: ["ScintoraRender", "ScintoraEngine"]),
         .testTarget(name: "ScintoraHolderTests", dependencies: ["ScintoraHolder", "scintora-holder"]),
+        .testTarget(name: "ScintoraNetTests", dependencies: ["ScintoraNet", "ScintoraHolder", "scintora-holder"]),
         .testTarget(name: "ScintoraAITests", dependencies: ["ScintoraAI"]),
         .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraAI", "ScintoraEngine", "scintora-holder"]),
     ],

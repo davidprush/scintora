@@ -17,6 +17,8 @@ public struct Places: Sendable {
     public var run: URL { root.appending(path: "run", directoryHint: .isDirectory) }
     public var sessions: URL { root.appending(path: "sessions", directoryHint: .isDirectory) }
     public var helpers: URL { root.appending(path: "Helper", directoryHint: .isDirectory) }
+    /// Who this Mac is and which Macs it trusts.
+    public var network: URL { root.appending(path: "network", directoryHint: .isDirectory) }
     public var agentSocket: URL { run.appending(path: "agent.sock") }
     public var loginItem: URL { FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents/\(label).plist") }
     public func socket(_ id: String) -> URL { run.appending(path: "\(id).sock") }

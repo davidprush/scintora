@@ -5,11 +5,12 @@ import SystemConfiguration
 import ScintoraAI
 import ScintoraCore
 import ScintoraHolder
+import ScintoraNet
 import ScintoraRender
 
 @MainActor @Observable public final class AppModel {
     public enum Page: String, CaseIterable, Sendable { case terminal = "Terminal", macs = "Macs", settings = "Settings" }
-    public enum Question: Equatable, Sendable { case restart(String), delete(String), deleteGroup(String), deleteProfile(String), uninstall }
+    public enum Question: Equatable, Sendable { case restart(String), delete(String), deleteGroup(String), deleteProfile(String), revoke(String), uninstall }
     public enum HelperState: Equatable, Sendable { case starting, loginItem, direct, failed(String) }
 
     public var page = Page.terminal
@@ -17,7 +18,7 @@ import ScintoraRender
     public var profileTab = ProfileTab.text
     public var sought = ""
     public var editing = "standard"
-    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.ai != oldValue.ai { modelsChanged(oldValue.ai) }; if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; pass(from: oldValue) } } }
+    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.ai != oldValue.ai { modelsChanged(oldValue.ai) }; if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; if settings.network != oldValue.network { netChanged = true }; pass(from: oldValue) } } }
     public var book: SessionBook { didSet { if book != oldValue { saveSoon() } } }
     /// Which sessions are on screen, and how they share the window. Nil shows none.
     public var layout: Pane? { didSet { if layout != oldValue { saveSoon() } } }
@@ -35,6 +36,19 @@ import ScintoraRender
     /// Whether the window is in front. Pictures always draw it as the front window.
     public var inFront = true
     public var feeds: [String: any TerminalFeed] = [:]
+    /// Everything the helper knows about other Macs.
+    public var net = NetState()
+    /// What this Mac may do on each of them.
+    public var far: [String: Access] = [:]
+    /// The sheet that pairs two Macs is open.
+    public var pairing = false
+    /// Macs that have been out of reach for a moment, so nothing is typed there.
+    public var quiet: Set<String> = []
+    @ObservationIgnored var line: NetClient?
+    @ObservationIgnored var listing: Set<String> = []
+    @ObservationIgnored var touched: [String: Date] = [:]
+    @ObservationIgnored var lister: Task<Void, Never>?
+    @ObservationIgnored private var netChanged = false
     public let macName: String
     public let still: Bool
     /// A picture taken of a real window draws the terminal as the app does.
@@ -64,7 +78,8 @@ import ScintoraRender
     @ObservationIgnored private var looked: [String: UInt64] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var unsaved = false
-    private let store: SettingsStore, places: Places, bundled: URL?
+    private let store: SettingsStore, bundled: URL?
+    let places: Places
 
     public init(places: Places = .standard, bundled: URL? = nil, macName: String = AppModel.thisMac, still: Bool = false, settings given: ScintoraSettings? = nil) {
         self.places = places; self.bundled = bundled; self.macName = macName; self.still = still; store = SettingsStore(folder: places.root)
@@ -82,7 +97,7 @@ import ScintoraRender
 
     // MARK: Settings
 
-    public func profile(of id: String?) -> Profile { settings.profile(id.flatMap { status[$0]?.info.profile }) }
+    public func profile(of id: String?) -> Profile { settings.profile(id.flatMap { book.far?[$0]?.profile ?? status[$0]?.info.profile }) }
     public func colors(of p: Profile) -> TerminalColors { p.colors(p.theme(settings.general.theme, macIsDark: macIsDark)) }
     public func font(of p: Profile) -> TerminalFont {
         _ = fontsFound; let k = "\(p.fontFamily)|\(p.fontSize)|\(p.lineHeight)|\(p.letterSpacing)|\(p.smooth)"; if let f = fonts[k] { return f }; if fonts.count > 12 { fonts = [:] }
@@ -100,22 +115,24 @@ import ScintoraRender
     private func pass(from old: ScintoraSettings) {
         for (id, m) in mirrors { let p = profile(of: id); m.setColors(colors(of: p)); m.setLook(look(of: p)) }
         guard !still else { return }; var changed: [SessionInfo] = []
-        for (id, s) in status where s.state != .gone { let now = start(for: profile(of: id)); if s.info.start != now, start(for: old.profile(s.info.profile)) != now || old.general.shell != settings.general.shell { status[id]?.info.start = now; changed.append(status[id]!.info) } }
+        for (id, s) in status where s.state != .gone && !isElsewhere(id) { let now = start(for: profile(of: id)); if s.info.start != now, start(for: old.profile(s.info.profile)) != now || old.general.shell != settings.general.shell { status[id]?.info.start = now; changed.append(status[id]!.info) } }
         guard !changed.isEmpty else { return }; let p = places, all = changed; away({ for s in all { _ = try AgentClient(p).ask(.init(.change, session: s)) } }) { _ in }
     }
-    public func setProfile(_ p: String, for id: String) { guard var s = status[id]?.info else { return }; s.profile = p; s.start = start(for: settings.profile(p)); status[id]?.info = s; let at = places, info = s; if let m = mirrors[id] { m.setColors(colors(of: settings.profile(p))); m.setLook(look(of: settings.profile(p))) }; if !still { away({ try AgentClient(at).ask(.init(.change, session: info)) }) { _ in } } }
+    public func setProfile(_ p: String, for id: String) {
+        if isElsewhere(id) { book.far?[id]?.profile = p; mirrors[id]?.setLook(look(of: settings.profile(p))); mirrors[id]?.setColors(colors(of: settings.profile(p))); return }
+        guard var s = status[id]?.info else { return }; s.profile = p; s.start = start(for: settings.profile(p)); status[id]?.info = s; let at = places, info = s; if let m = mirrors[id] { m.setColors(colors(of: settings.profile(p))); m.setLook(look(of: settings.profile(p))) }; if !still { away({ try AgentClient(at).ask(.init(.change, session: info)) }) { _ in } } }
 
     private var whole: ScintoraSettings { var s = settings; s.book = book; s.layout = layout; return s }
     /// Many changes in a row, such as from a slider, are written once.
     private func saveSoon() { guard !still else { return }; unsaved = true; saving?.cancel(); saving = Task { try? await Task.sleep(for: .milliseconds(250)); if !Task.isCancelled { saveNow() } } }
-    public func saveNow() { guard unsaved, !still else { return }; unsaved = false; do { try places.prepare(); try store.save(whole) } catch { problem = "The settings could not be saved. \(error)" } }
+    public func saveNow() { guard unsaved, !still else { return }; unsaved = false; do { try places.prepare(); try store.save(whole); if netChanged { netChanged = false; line?.send(.init(.settings)) } } catch { problem = "The settings could not be saved. \(error)" } }
     public func backup() throws -> Data { var s = settings; s.book = nil; s.layout = nil; return try SettingsStore.data(s) }
     public func restore(_ d: Data) -> Bool { guard let s = SettingsStore.restore(d, over: whole) else { return false }; settings = s; if !settings.profiles.contains(where: { $0.id == editing }) { editing = settings.defaultProfile }; return true }
 
     var anyTerminal: TerminalView? { terminals.objectEnumerator()?.allObjects.first as? TerminalView }
     func keepPicture(_ u: URL) throws -> String { try places.prepare(); let f = places.root.appending(path: "pictures", directoryHint: .isDirectory); try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]); let to = f.appending(path: SessionInfo.newID() + "." + u.pathExtension); try FileManager.default.copyItem(at: u, to: to); chmod(to.path, 0o600); return to.path }
     /// Says what went wrong instead of hiding it, and leaves the main thread free meanwhile.
-    private func away<T: Sendable>(_ f: @escaping @Sendable () throws -> T, _ then: @escaping @MainActor (T) -> Void) { Task { do { then(try await Task.detached(priority: .userInitiated) { try f() }.value) } catch { problem = "\(error)" } } }
+    func away<T: Sendable>(_ f: @escaping @Sendable () throws -> T, _ then: @escaping @MainActor (T) -> Void) { Task { do { then(try await Task.detached(priority: .userInitiated) { try f() }.value) } catch { problem = "\(error)" } } }
 
     // MARK: Start
 
@@ -126,7 +143,7 @@ import ScintoraRender
                 let (way, all) = try await Task.detached(priority: .userInitiated) { () -> (Bool, [SessionStatus]) in
                     if let b { try Helper.ensure(bundled: b, places: p) }; let launchd = try AgentClient(p).ask(.init(.hello)).launchd; return (launchd, try AgentClient(p).ask(.init(.list)).sessions)
                 }.value
-                helper = way ? .loginItem : .direct; status = Dictionary(all.map { ($0.id, $0) }) { a, _ in a }; book.match(all.map(\.id)); layout = layout?.tidy(Set(all.map(\.id)))
+                helper = way ? .loginItem : .direct; status = Dictionary(all.map { ($0.id, $0) }) { a, _ in a }; book.match(all.map(\.id)); layout = layout?.tidy(Set(book.order)); joinNet()
                 for s in all where s.state != .gone { watch(s.id) }
                 let g = book.groups.first { $0.id == settings.general.startGroup } ?? book.groups[0]
                 if all.isEmpty || settings.general.start == .new { new() }
@@ -135,19 +152,23 @@ import ScintoraRender
             } catch { helper = .failed("\(error)") }
         }
     }
-    public func restartHelper() { guard !still else { return }; helper = .starting; let p = places, b = bundled; Task { do { try await Task.detached(priority: .userInitiated) { try Helper.restart(bundled: b, places: p) }.value; let r = try await Task.detached { try AgentClient(p).ask(.init(.hello)).launchd }.value; helper = r ? .loginItem : .direct } catch { helper = .failed("\(error)") } } }
+    public func restartHelper() { guard !still else { return }; helper = .starting; let p = places, b = bundled; Task { do { try await Task.detached(priority: .userInitiated) { try Helper.restart(bundled: b, places: p) }.value; let r = try await Task.detached { try AgentClient(p).ask(.init(.hello)).launchd }.value; helper = r ? .loginItem : .direct; joinNet() } catch { helper = .failed("\(error)") } } }
 
     // MARK: Sessions
 
     public func new(command: [String] = [], isPrivate: Bool = false, group: String? = nil, split: Bool? = nil) {
+        let into = group ?? book.chosen.flatMap { book.group(of: $0)?.id } ?? SessionBook.here, mac = book.groups.first { $0.id == into }.flatMap { $0.host == SessionBook.here ? nil : $0.host }
+        if let mac, net.macs.first(where: { $0.id == mac })?.presence != .here { problem = "\(name(of: mac)) can't be reached just now."; return }
         page = .terminal; let g = settings.general, p = g.sameProfile ? profile(of: book.chosen) : settings.profile(nil), here = chosen.flatMap { $0.folder.isEmpty ? nil : $0.folder }
         let folder = switch p.folder { case .home: NSHomeDirectory(); case .previous: here ?? NSHomeDirectory(); case .custom: p.customFolder.isEmpty ? NSHomeDirectory() : (p.customFolder as NSString).expandingTildeInPath }
-        let s = SessionInfo(name: nextName(), command: command, folder: folder, profile: p.id, start: start(for: p), isPrivate: isPrivate ? true : nil), size = terminal?.grid, at = places, by = book.chosen, into = group ?? book.chosen.flatMap { book.group(of: $0)?.id } ?? SessionBook.here
-        away({ try AgentClient(at).ask(.init(.open, session: s, size: size)).sessions[0] }) { r in
-            self.status[r.id] = r; self.book.add(r.id, to: into); self.watch(r.id); if let down = split, let by, let l = self.layout { self.layout = l.splitting(by, with: r.id, down: down) }; self.choose(r.id)
+        // A folder of this Mac means nothing on another one, unless the session beside it is there already.
+        let there = mac == nil ? folder : p.folder == .previous && book.chosen.map { SessionBook.parts($0).mac == mac } == true ? here ?? "" : p.folder == .custom && !folder.hasPrefix(NSHomeDirectory()) ? folder : ""
+        let s = SessionInfo(name: nextName(on: mac), command: command, folder: there, profile: p.id, start: start(for: p), isPrivate: isPrivate && mac == nil ? true : nil), size = terminal?.grid, at = places, by = book.chosen
+        away({ try AppModel.ask(at, mac, .init(.open, session: s, size: size)).sessions[0] }) { r in
+            self.touched[r.id] = .now; self.status[r.id] = r; self.book.add(r.id, to: into); self.remember(r); self.watch(r.id); if let down = split, let by, let l = self.layout { self.layout = l.splitting(by, with: r.id, down: down) }; self.choose(r.id)
         }
     }
-    func nextName() -> String { let have = Set(status.values.map(\.info.name)); return (1...).lazy.map { $0 == 1 ? "Shell" : "Shell \($0)" }.first { !have.contains($0) }! }
+    func nextName(on mac: String? = nil) -> String { let have = Set(status.values.filter { SessionBook.parts($0.id).mac == mac }.map(\.info.name)); return (1...).lazy.map { $0 == 1 ? "Shell" : "Shell \($0)" }.first { !have.contains($0) }! }
     public func choose(_ id: String) {
         guard book.group(of: id) != nil else { return }; let before = book.chosen
         if layout?.sessions.contains(id) != true { layout = before.flatMap { b in layout.flatMap { $0.sessions.contains(b) ? $0.replacing(b, with: id) : nil } } ?? .one(id) }
@@ -158,7 +179,7 @@ import ScintoraRender
     func focused(_ id: String) { if book.chosen != id, layout?.sessions.contains(id) == true { book.chosen = id }; seen(id) }
     private func seen(_ id: String) { rang.remove(id); news.remove(id); looked[id] = status[id]?.written; badge() }
     /// Keeps a live copy of exactly those sessions that are on screen.
-    private func connectShown() {
+    func connectShown() {
         let shown = Set(layout?.sessions ?? []); for (id, m) in mirrors where !shown.contains(id) { m.close(); mirrors[id] = nil; feeds[id] = nil }
         for id in shown where mirrors[id]?.isAlive != true && status[id]?.state != .gone { connect(id, view: true) }
     }
@@ -168,40 +189,46 @@ import ScintoraRender
     public func split(down: Bool) { guard feed != nil || still else { return }; new(split: down) }
     public func closePane() { guard let c = book.chosen, let l = layout, l.sessions.count > 1, let i = l.sessions.firstIndex(of: c), let left = l.removing(c) else { NSSound.beep(); return }; layout = left; choose(left.sessions[min(i, left.sessions.count - 1)]) }
     public func stepPane(_ by: Int) { guard let c = book.chosen, let a = layout?.sessions, a.count > 1, let i = a.firstIndex(of: c) else { return }; choose(a[(i + by + a.count) % a.count]) }
-    public func newGroup() { let id = book.newGroup(); renaming = id }
+    public func newGroup(on mac: String = SessionBook.here) { let id = book.newGroup(on: mac); renaming = id }
 
-    private func watch(_ id: String) { if watchers[id] == nil { connect(id, view: false) } }
+    func mirror(_ id: String) -> SessionMirror? { mirrors[id] }
+    var allMirrors: [String: SessionMirror] { mirrors }
+    func again(_ id: String) { tries[id] = nil }
+    func watch(_ id: String) { if watchers[id] == nil { connect(id, view: false) } }
     private func connect(_ id: String, view: Bool) {
-        let key = (view ? "v" : "w") + id; guard connecting.insert(key).inserted else { return }
+        let key = (view ? "v" : "w") + id, (mac, real) = SessionBook.parts(id); if let mac, !isHere(mac) { return }; guard connecting.insert(key).inserted else { return }
         let p = places, c = colors(of: profile(of: id)), l = look(of: profile(of: id)), news = News(), me = Me(self)
         Task {
-            let m = try? await Task.detached(priority: .userInitiated) { try SessionMirror(id: id, places: p, app: "Scintora", view: view, colors: c, scrollback: l.scrollback ?? .max) { e in news.take(e) { e in me.model?.hear(id, view, e) } } }.value
+            let m = try? await Task.detached(priority: .userInitiated) { try SessionMirror(id: real, on: mac, places: p, app: "Scintora", view: view, colors: c, scrollback: l.scrollback ?? .max) { e in news.take(e) { e in me.model?.hear(id, view, e) } } }.value
             connecting.remove(key)
             guard let m else { again(id, view); return }
             guard book.group(of: id) != nil, !view || layout?.sessions.contains(id) == true else { m.close(); return }
-            if view { m.setLook(l); mirrors[id]?.close(); mirrors[id] = m; feeds[id] = m; follow(id) } else { watchers[id]?.close(); watchers[id] = m }
+            if view { m.setLook(l); mirrors[id]?.close(); mirrors[id] = m; feeds[id] = m; m.mute(isQuiet(id)); follow(id) } else { watchers[id]?.close(); watchers[id] = m }
             if !m.isAlive { hear(id, view, .closed) } // it closed before it was kept
         }
     }
     /// A holder is missing when its session was ended, here or in another window, or closed itself.
     private func again(_ id: String, _ view: Bool) {
+        if let mac = SessionBook.parts(id).mac, !isHere(mac) { return } // it is connected again when that Mac is
         let n = tries[id, default: 0]; guard book.group(of: id) != nil, !view || layout?.sessions.contains(id) == true else { return }
-        guard n < 6 else { tries[id] = nil; if view { feeds[id] = nil }; let p = places
+        guard n < 6 else { tries[id] = nil; if view { feeds[id] = nil }; if let mac = SessionBook.parts(id).mac { list(mac); return }; let p = places
             away({ try AgentClient(p).ask(.init(.list)).sessions }) { all in guard self.book.group(of: id) != nil else { return }; if let s = all.first(where: { $0.id == id }) { self.status[id] = s } else { self.forget(id) } }; return }
         tries[id] = n + 1; Task { try? await Task.sleep(for: .milliseconds(60 << n)); connect(id, view: view) }
     }
-    private func forget(_ id: String) {
+    func forget(_ id: String) {
         mirrors.removeValue(forKey: id)?.close(); feeds[id] = nil; watchers.removeValue(forKey: id)?.close(); layout = layout?.removing(id); let was = book.chosen == id; book.remove(id); status[id] = nil; prompts.removeValue(forKey: id)?.task?.cancel(); rang.remove(id); news.remove(id); badge()
         if was, let c = layout?.sessions.first ?? book.chosen { let now = page; choose(c); page = now }
     }
     private func hear(_ id: String, _ view: Bool, _ e: SessionMirror.Event) {
         switch e {
         case .changed: if view { tries[id] = nil; terminals.object(forKey: id as NSString)?.refresh(); follow(id) }
-        case .status(let s): if !view, book.group(of: id) != nil, status[id] != s { tries[id] = nil; let on = isSeen(id); if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }; if on || looked[id] == nil { looked[id] = s.written }; let was = status[id]; status[id] = s; follow(id); if was?.placed != s.placed || was?.folder != s.folder { prompts[id]?.again() } }
+        case .status(let plain): let s = AppModel.far(plain, SessionBook.parts(id).mac); if !view, book.group(of: id) != nil, status[id] != s { tries[id] = nil; let on = isSeen(id); if !on, let w = looked[id], s.written > w, profile(of: id).showActivity { news.insert(id) }; if on || looked[id] == nil { looked[id] = s.written }; let was = status[id]; status[id] = s; remember(s); follow(id); if was?.placed != s.placed || was?.folder != s.folder { prompts[id]?.again() } }
         case .bell: if !view { ring(id) }
+        case .draft(let d): if view { take(d, id) }
         case .closed: if view, mirrors[id]?.isAlive == false { mirrors[id] = nil; feeds[id] = nil; again(id, true) } else if !view, watchers[id]?.isAlive == false { watchers[id] = nil; again(id, false) }
         }
     }
+    private func take(_ d: Draft, _ id: String) { guard showsPrompt(id) else { return }; prompt(for: id).hear(d.text, d.caret, from: d.mac ?? SessionBook.parts(id).mac.map(name)) }
     private func isSeen(_ id: String) -> Bool { NSApp?.isActive == true && page == .terminal && layout?.sessions.contains(id) == true }
     private func ring(_ id: String) {
         let p = profile(of: id); if p.bellSound { NSSound.beep() }
@@ -211,11 +238,11 @@ import ScintoraRender
     private func badge() { guard !still else { return }; let n = rang.filter { profile(of: $0).bellBadge }.count; NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil }
     func cameToFront() { if let c = book.chosen, page == .terminal { layout?.sessions.forEach { seen($0) }; seen(c) } }
     /// Starts a session again whose holder is gone.
-    public func reopen(_ id: String) { guard let s = status[id]?.info else { return }; let p = places; away({ try AgentClient(p).ask(.init(.open, session: s)).sessions[0] }) { r in self.status[id] = r; self.tries[id] = nil; self.watch(id); if self.book.chosen == id { self.choose(id) } } }
+    public func reopen(_ id: String) { guard let s = status[id]?.info else { return }; let p = places; away({ try AppModel.ask(p, SessionBook.parts(id).mac, .init(.open, session: s)).sessions[0] }) { r in self.status[id] = r; self.tries[id] = nil; self.watch(id); if self.book.chosen == id { self.choose(id) } } }
     public func rename(_ id: String, _ name: String) {
         renaming = nil; let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)), p = places; guard !n.isEmpty else { return }
         if book.groups.contains(where: { $0.id == id }) { book.rename(group: id, n); return }
-        guard n != status[id]?.info.name else { return }; status[id]?.info.name = n; if !still { away({ try AgentClient(p).ask(.init(.rename, id: id, name: n)) }) { _ in } }
+        guard n != status[id]?.info.name else { return }; status[id]?.info.name = n; if !still { away({ try AppModel.ask(p, SessionBook.parts(id).mac, .init(.rename, id: id, name: n)) }) { _ in } }
     }
     /// The text of a title or a row, from the parts the person picked.
     public func title(_ parts: [TitlePart], _ id: String) -> String {
@@ -240,10 +267,11 @@ import ScintoraRender
         question = nil; let p = places
         switch q {
         case .restart(let id): if status[id]?.state == .gone { reopen(id) } else { watchers[id]?.restart() }
-        case .delete(let id): forget(id); if !still { away({ try AgentClient(p).ask(.init(.remove, id: id)) }) { _ in } }
+        case .delete(let id): touched[id] = .now; forget(id); if !still { away({ try AppModel.ask(p, SessionBook.parts(id).mac, .init(.remove, id: id)) }) { _ in } }
         case .deleteGroup(let id): book.deleteGroup(id)
         case .deleteProfile(let id): if settings.deleteProfile(id) { editing = settings.defaultProfile }
-        case .uninstall: mirrors.values.forEach { $0.close() }; watchers.values.forEach { $0.close() }; mirrors = [:]; watchers = [:]; feeds = [:]; layout = nil; book.match([]); status = [:]; saveNow(); away({ Helper.remove(p) }) { NSApp.terminate(nil) }
+        case .revoke(let id): line?.send(.init(.revoke, mac: id))
+        case .uninstall: let macs = net.macs.map(\.id), l = line; line = nil; lister?.cancel(); macs.forEach { l?.send(.init(.revoke, mac: $0)); book.forget(mac: $0) }; mirrors.values.forEach { $0.close() }; watchers.values.forEach { $0.close() }; mirrors = [:]; watchers = [:]; feeds = [:]; layout = nil; book.match([]); status = [:]; saveNow(); away({ if !macs.isEmpty { usleep(400_000) }; Helper.remove(p); withExtendedLifetime(l) {} }) { NSApp.terminate(nil) }
         }
     }
     public func words(_ q: Question) -> (title: String, text: String, button: String) {
@@ -252,8 +280,9 @@ import ScintoraRender
         switch q {
         case .restart(let id): return ("Restart “\(name(id))”?", program(id) + " A new shell starts in the same place, and the text above stays.", "Restart")
         case .delete(let id): return ("Delete “\(name(id))”?", program(id) + " Its output is removed as well.", "Delete")
-        case .deleteGroup(let id): return ("Delete the group “\(book.groups.first { $0.id == id }?.name ?? "")”?", "Its sessions move to this Mac's own group and keep running.", "Delete Group")
+        case .deleteGroup(let id): return ("Delete the group “\(book.groups.first { $0.id == id }?.name ?? "")”?", "Its sessions move to \(book.groups.first { $0.id == id }?.host == SessionBook.here ? "this Mac's" : "that Mac's") own group and keep running.", "Delete Group")
         case .deleteProfile(let id): return ("Delete the profile “\(settings.profile(id).name)”?", "Sessions that use it take the default profile. They keep running.", "Delete Profile")
+        case .revoke(let id): return ("Remove “\(self.name(of: id))”?", "It loses its access at once, on every link, and can only come back with new digits. Its own sessions go on there, and yours go on here.", "Remove")
         case .uninstall: return ("End every session and remove the helper?", "\(running) running \(running == 1 ? "session" : "sessions") will be ended, and saved text is removed. Scintora then quits, and you can put it in the Trash. Opening it again installs the helper again.", "End and Remove")
         }
     }

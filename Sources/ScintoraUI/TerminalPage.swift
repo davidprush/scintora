@@ -7,21 +7,22 @@ struct TerminalStrip: View {
     let model: AppModel
     @Environment(\.look) private var t
     var body: some View {
-        let s = model.chosen
+        let s = model.chosen, near = s.map { model.reach($0.id) == .here && model.access(to: $0.id) != .watches } ?? false
         HStack(spacing: 7) {
             if let s {
                 Chip("SESSION · " + model.title(model.profile(of: s.id).titleParts, s.id).uppercased(), t.accent)
-                switch s.state { case .running: Chip(s.program.isEmpty ? "RUNNING" : "RUNNING · \(s.program.uppercased())", t.good); case .ended(let c): Chip("ENDED · \(c)", t.warn); case .gone: Chip("NOT RUNNING", t.bad) }
+                if model.reach(s.id) == .here { switch s.state { case .running: Chip(s.program.isEmpty ? "RUNNING" : "RUNNING · \(s.program.uppercased())", t.good); case .ended(let c): Chip("ENDED · \(c)", t.warn); case .gone: Chip("NOT RUNNING", t.bad) } }
                 if s.info.isPrivate == true { Chip("PRIVATE", t.plum) }
                 if s.restored != nil { Chip("BACK AFTER RESTART", t.cyan) }
-                let n = s.viewers.filter(\.view).count; if n > 1 { Chip("LIVE IN \(n) WINDOWS", t.cyan) }
+                if let m = model.mac(of: s.id) { Chip("LIVE FROM \(m.name.uppercased())", t.cyan); LinkChip(m, long: true); if model.access(to: s.id) == .watches { Chip("WATCH ONLY", t.plum) } }
+                else { let far = Array(Set(s.viewers.filter(\.view).compactMap(\.mac))).sorted(), n = s.viewers.filter { $0.view && $0.mac == nil }.count; if !far.isEmpty { Chip("LIVE ON " + far.joined(separator: ", ").uppercased(), t.cyan) }; if n > 1 { Chip("LIVE IN \(n) WINDOWS", t.cyan) } }
             }
             Spacer(minLength: 8)
-            Button("^C") { model.interrupt() }.help("Interrupt the program").accessibilityLabel("Interrupt").disabled(s?.state != .running)
-            Button("Clear") { model.clear() }.help("Clear the screen and its scrollback. Nothing is ended.").disabled(model.feed == nil)
-            Button("Reset Display") { model.resetDisplay() }.help("Put a garbled screen right. Nothing is ended.").disabled(model.feed == nil)
+            Button("^C") { model.interrupt() }.help("Interrupt the program").accessibilityLabel("Interrupt").disabled(s?.state != .running || !near)
+            Button("Clear") { model.clear() }.help("Clear the screen and its scrollback. Nothing is ended.").disabled(model.feed == nil || !near)
+            Button("Reset Display") { model.resetDisplay() }.help("Put a garbled screen right. Nothing is ended.").disabled(model.feed == nil || !near)
             Button { model.split(down: false) } label: { Image(systemName: "rectangle.split.2x1") }.help("Open a new session beside this one").accessibilityLabel("Split right").disabled(model.feed == nil)
-            Button("Restart…") { if let s { model.propose(.restart(s.id)) } }.help("End the program and start a new shell").disabled(s == nil)
+            Button("Restart…") { if let s { model.propose(.restart(s.id)) } }.help("End the program and start a new shell").disabled(!near)
         }.buttonStyle(Push())
     }
 }
@@ -72,10 +73,10 @@ struct SessionCard: View {
             if many { HStack(spacing: 7) { Circle().fill(Color(hex: on ? t.accent : t.muted)).frame(width: 6, height: 6); Text(model.title(p.titleParts, id)).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color(hex: on ? t.text : t.text2)).lineLimit(1); Spacer(minLength: 4); Text(s?.program ?? "").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)); Button { model.choose(id); model.closePane() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(Color(hex: t.muted)).help("Close this pane. The session goes on.").accessibilityLabel("Close pane") }.padding(.horizontal, 11).frame(height: 27).contentShape(Rectangle()).onTapGesture { model.choose(id) }; t.line.frame(height: t.hair) }
             if let c = s?.placed { placed(c); t.line.frame(height: t.hair) }
             if on, model.finding { FindBar(model: model); t.line.frame(height: t.hair) }
-            ZStack(alignment: .bottom) { VStack(spacing: 0) { ZStack { TerminalSurface(model: model, id: id); if let s, s.state == .gone { Notice("“\(s.info.name)” is not running", "It can start again in the same folder.", "Start Again") { model.reopen(id) } } }; if bar { Color.clear.frame(height: PromptBar.height) } }; if bar { PromptBar(model: model, id: id, p: model.prompt(for: id)) } }.opacity(many && !on && model.settings.general.dimPanes ? 0.62 : 1)
+            ZStack(alignment: .bottom) { VStack(spacing: 0) { ZStack { TerminalSurface(model: model, id: id); if let s, s.state == .gone { Notice("“\(s.info.name)” is not running", "It can start again in the same folder.", "Start Again") { model.reopen(id) } }; away }; if bar { Color.clear.frame(height: PromptBar.height) } }; if bar { PromptBar(model: model, id: id, p: model.prompt(for: id)) } }.opacity(many && !on && model.settings.general.dimPanes ? 0.62 : 1)
             if case .ended(let c) = s?.state { HStack(spacing: 9) { Text(c == 0 ? "The program has ended." : "The program has ended with status \(c)."); Spacer(); Button("Start Again") { model.answer(.restart(id)) }.buttonStyle(Push()) }.font(.system(size: 12)).foregroundStyle(Color(hex: t.text2)).padding(.horizontal, 12).frame(height: 38) }
             t.line.frame(height: t.hair)
-            HStack { Text(s.map { "PTY: \(words($0)) · UTF-8 · \($0.size.columns) × \($0.size.rows)" } ?? "No session").lineLimit(1); Spacer(); if !many { Text(AppCommand.hints(model.settings)).lineLimit(1) } }
+            HStack { Text(s.map { (model.mac(of: id).map { "\($0.name) · \($0.words) · " } ?? "") + "PTY: \(words($0)) · UTF-8 · \($0.size.columns) × \($0.size.rows)" } ?? "No session").lineLimit(1); Spacer(); if !many { Text(AppCommand.hints(model.settings)).lineLimit(1) } }
                 .font(.system(size: 10.5, design: t.native ? .default : .monospaced)).foregroundStyle(Color(hex: t.muted)).padding(.horizontal, 11).frame(height: 27)
         }.background { ZStack {
             if through { if p.blur || !p.image.isEmpty { Glass(material: .underWindowBackground, dark: t.dark, awake: awake) } else { Color(hex: t.window) } }
@@ -83,6 +84,14 @@ struct SessionCard: View {
             // The terminal draws its own background, so only the bars around it are coloured here.
             VStack(spacing: 0) { back.opacity(through ? solid : 1).frame(height: many ? 27 : 0); if through { Color.clear } else { back }; back.opacity(through ? solid : 1).frame(height: low) }
         } }.clipShape(shape).overlay(shape.strokeBorder(many && on ? Color(hex: t.accent).opacity(t.native ? 0.55 : 1) : t.line, lineWidth: many && on ? 1 : t.hair)).overlay { if !t.native { Corners().fill(Color(hex: t.accent)).allowsHitTesting(false) } }.accessibilityElement(children: .contain)
+    }
+    /// Over the last picture there is of it. The session itself goes on where it runs.
+    @ViewBuilder private var away: some View {
+        if let m = SessionBook.parts(id).mac, model.reach(id) != .here {
+            let n = model.name(of: m), gone = model.mac(m)?.presence == .left
+            if model.reach(id) == .coming, model.feeds[id] != nil || model.still { VStack { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reconnecting to \(n)…").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(hex: t.text)) }.padding(.horizontal, 13).frame(height: 32).background(Color(hex: t.card)).clipShape(Capsule()).overlay(Capsule().strokeBorder(t.line, lineWidth: t.hair)).padding(.top, 14); Spacer() } }
+            else { Notice(gone ? "\(n) removed this Mac" : "\(n) is away", gone ? "Pair the two Macs again to see its sessions." : "Its sessions go on there. They come back here by themselves when it can be reached.", gone ? "Open Macs" : "Connect Now") { if gone { model.page = .macs } else { model.connect(m) } } }
+        }
     }
     private func words(_ s: SessionStatus) -> String { !s.info.command.isEmpty ? s.info.command.joined(separator: " ") : s.info.start.flatMap { $0.line.isEmpty ? nil : $0.line } ?? "login shell" }
     private func placed(_ c: String) -> some View {
@@ -118,13 +127,13 @@ struct Sidebar: View {
             Text("SESSIONS · \(model.book.count)").font(t.label(10.5)).foregroundStyle(Color(hex: t.muted)).padding(.horizontal, 2).padding(.bottom, 9).accessibilityAddTraits(.isHeader)
             ScrollView { VStack(alignment: .leading, spacing: 6) { ForEach(model.book.groups) { g in group(g) } }.frame(maxWidth: .infinity, alignment: .leading) }.scrollIndicators(.automatic)
             HStack(spacing: 7) {
-                Button("+ Session") { model.new() }.help("Start a new session"); Button("+ Group") { model.newGroup() }.help("Make a group to drag sessions into"); Spacer(minLength: 0)
+                Button("+ Session") { model.new() }.help("Start a new session"); Button("+ Group") { model.newGroup(on: model.book.chosen.flatMap { model.book.group(of: $0)?.host } ?? SessionBook.here) }.help("Make a group to drag sessions into"); Spacer(minLength: 0)
                 Menu { if let c = model.book.chosen, let g = model.book.group(of: c) { actions(c, g) } } label: { Image(systemName: "ellipsis") }.menuStyle(.button).menuIndicator(.hidden).fixedSize().disabled(model.chosen == nil).help("Rename, move, restart or delete the chosen session").accessibilityLabel("Chosen session")
             }.buttonStyle(Push()).padding(.vertical, 10).disabled(off)
             VStack(alignment: .leading, spacing: 6) {
                 Text("REVIEW & SAFETY").font(t.label(10)).foregroundStyle(Color(hex: t.text2))
                 Text("What a model writes is put in the prompt bar. Nothing runs until you press Return. Sessions stay on when Scintora quits.").font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) { Chip("local PTY", t.good); Chip(model.settings.recovery.saves ? "text saved" : "text not saved", t.accent) }
+                HStack(spacing: 5) { Chip("local PTY", t.good); if model.macs > 0 { Chip("encrypted links", t.cyan) } else { Chip(model.settings.recovery.saves ? "text saved" : "text not saved", t.accent) } }
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(t.native ? AnyShapeStyle(t.track) : AnyShapeStyle(Color(hex: t.card)), in: RoundedRectangle(cornerRadius: t.control)).overlay(RoundedRectangle(cornerRadius: t.control).strokeBorder(t.line, lineWidth: t.hair))
         }
     }
@@ -134,13 +143,14 @@ struct Sidebar: View {
         HStack(spacing: 6) {
             grip; Button { model.book.setOpen(g.id, !g.open) } label: { Image(systemName: g.open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 18).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(g.open ? "Close group" : "Open group")
             if model.renaming == g.id { field(g.id, g.name) } else { Text(g.name.uppercased()).lineLimit(1) }
-            Spacer(minLength: 4); Text(g.id == SessionBook.here ? "this Mac" : "\(g.sessions.count)").font(.system(size: 10.5)).foregroundStyle(Color(hex: t.muted))
-        }.font(t.label(10.5)).foregroundStyle(Color(hex: t.text2)).padding(.horizontal, 2).frame(height: 22).contentShape(Rectangle()).accessibilityElement(children: .contain).accessibilityLabel("\(g.name), \(g.sessions.count) sessions, \(g.open ? "open" : "closed")")
+            Spacer(minLength: 4); if let m = model.mac(g.host), m.id == g.id { if let l = m.carrying, m.presence == .here { Image(systemName: l.kind.sign).font(.system(size: 9)); Text(l.time.isEmpty ? l.kind.title : l.time) } else { Text(m.presence == .coming ? "reconnecting" : m.presence == .left ? "removed" : "away") } } else { Text(g.id == SessionBook.here ? "this Mac" : "\(g.sessions.count)") }
+        }.font(t.label(10.5)).foregroundStyle(Color(hex: t.text2)).padding(.horizontal, 2).frame(height: 22).contentShape(Rectangle()).help(model.mac(g.host).map { "\($0.name): \($0.words)" } ?? "").accessibilityElement(children: .contain).accessibilityLabel("\(g.name), \(model.mac(g.host).map { $0.words + ", " } ?? "")\(g.sessions.count) sessions, \(g.open ? "open" : "closed")")
             .onTapGesture(count: 2) { model.renaming = g.id }
             .draggable("mac:" + g.id).dropDestination(for: String.self) { s, _ in drop(s.first, before: nil, group: g.id) } isTargeted: { mark("mac:" + g.id, $0) }.overlay(alignment: .top) { edge("mac:" + g.id) }
             .contextMenu {
-                Button("New Session Here") { model.new(group: g.id) }; Button("New Group") { model.newGroup() }; Button("Rename") { model.renaming = g.id }
+                Button(g.host == SessionBook.here ? "New Session Here" : "New Session on \(model.name(of: g.host))") { model.new(group: g.id) }.disabled(model.mac(g.host).map { $0.presence != .here || model.far[$0.id] == .watches } ?? false); Button("New Group") { model.newGroup(on: g.host) }; Button("Rename") { model.renaming = g.id }
                 Button("Move Up") { model.book.moveGroup(g.id, before: all[i - 1].id) }.disabled(i == 0); Button("Move Down") { model.book.moveGroup(g.id, before: i + 2 < all.count ? all[i + 2].id : nil) }.disabled(i + 1 >= all.count)
+                if g.host != SessionBook.here { Divider(); Button("Show on the Macs Page") { model.page = .macs } }
                 if g.mac != nil { Divider(); Button("Delete Group…", role: .destructive) { model.propose(.deleteGroup(g.id)) } }
             }
         if g.open {
@@ -159,16 +169,24 @@ struct Sidebar: View {
     @ViewBuilder private func actions(_ id: String, _ g: MacGroup) -> some View {
         let i = g.sessions.firstIndex(of: id) ?? 0
         Button("Rename") { model.renaming = id }; Button("Move Up") { model.book.move(id, before: g.sessions[i - 1]) }.disabled(i == 0); Button("Move Down") { model.book.move(id, before: i + 2 < g.sessions.count ? g.sessions[i + 2] : nil, to: g.id) }.disabled(i + 1 >= g.sessions.count)
-        Menu("Move to Group") { ForEach(model.book.groups.filter { $0.id != g.id && $0.host == g.host }) { x in Button(x.name) { model.book.move(id, before: nil, to: x.id) } }; Divider(); Button("New Group") { let n = model.book.newGroup(); model.book.move(id, before: nil, to: n); model.renaming = n } }
+        Menu("Move to Group") { ForEach(model.book.groups.filter { $0.id != g.id && $0.host == g.host }) { x in Button(x.name) { model.book.move(id, before: nil, to: x.id) } }; Divider(); Button("New Group") { let n = model.book.newGroup(on: g.host); model.book.move(id, before: nil, to: n); model.renaming = n } }
         Menu("Profile") { ForEach(model.settings.profiles) { p in Button((model.profile(of: id).id == p.id ? "✓ " : "") + p.name) { model.setProfile(p.id, for: id) } } }
         Divider(); Button("Restart…") { model.propose(.restart(id)) }; Button("Delete…", role: .destructive) { model.propose(.delete(id)) }
     }
     private func row(_ id: String, _ g: MacGroup) -> some View {
         let s = model.status[id], on = model.book.chosen == id, shown = model.layout?.sessions.contains(id) == true, shape = RoundedRectangle(cornerRadius: t.control)
-        let tone: UInt32 = switch s?.state { case .running: t.good; case .ended: t.warn; default: t.muted }, state = switch s?.state { case .running: model.title(model.profile(of: id).rowParts, id); case .ended: "ended"; case .gone: "not running"; default: "…" }
+        let near = model.reach(id), tone: UInt32, state: String
+        switch (near, s?.state) {
+        case (.away, _): tone = t.muted; state = "away"
+        case (.coming, _): tone = t.warn; state = "reconnecting"
+        case (_, .running): tone = t.good; state = model.title(model.profile(of: id).rowParts, id)
+        case (_, .ended): tone = t.warn; state = "ended"
+        case (_, .gone): tone = t.muted; state = "not running"
+        default: tone = t.muted; state = "…"
+        }
         return HStack(spacing: 8) {
             Circle().fill(Color(hex: tone)).frame(width: 7, height: 7).overlay(Circle().strokeBorder(Color(hex: t.onPrimary).opacity(on ? 0.7 : 0), lineWidth: 1))
-            if model.renaming == id { field(id, s?.info.name ?? "") } else { Text(s?.info.name ?? "…").lineLimit(1) }
+            if model.renaming == id { field(id, s?.info.name ?? "") } else { Text(s?.info.name ?? model.book.far?[id]?.name ?? "…").lineLimit(1) }
             if model.rang.contains(id) { Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Color(hex: t.warn)).accessibilityLabel("Rang") } else if model.news.contains(id) { Circle().fill(Color(hex: t.accent)).frame(width: 5, height: 5).accessibilityLabel("New output") }
             if s?.info.isPrivate == true { Image(systemName: "eye.slash").font(.system(size: 9)).accessibilityLabel("Private") }
             Spacer(minLength: 4); Text(state).font(.system(size: 10.5, design: t.native ? .default : .monospaced)).lineLimit(1).foregroundStyle(Color(hex: on ? t.onPrimary : t.muted))

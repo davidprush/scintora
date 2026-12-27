@@ -1,24 +1,34 @@
-// The login item: it starts holders, knows which exist, and does nothing else. If it stops, every session goes on without it.
+// The login item: it starts holders, knows which exist, and keeps the links to other Macs. If it stops, every session goes on without it.
 import Foundation
 import ScintoraCore
+import ScintoraNet
+import SystemConfiguration
 
 public final class Agent: @unchecked Sendable {
-    private let places: Places, launchd: Bool, identity: String
-    private let queue = DispatchQueue(label: "scintora.agent"), work = DispatchQueue(label: "scintora.agent.work", attributes: .concurrent), ready = DispatchGroup()
-    private var listener: Listener?, wires: [Wire] = []
+    private let places: Places, launchd: Bool, identity: String, helper: URL
+    private let queue: DispatchQueue, work = DispatchQueue(label: "scintora.agent.work", attributes: .concurrent), ready = DispatchGroup()
+    private var listener: Listener?, wires: [Wire] = [], relay: Relay?, trouble = ""
     private let onStop: () -> Void
-    public init(places: Places, launchd: Bool, onStop: @escaping () -> Void) throws {
-        self.places = places; self.launchd = launchd; self.onStop = onStop; identity = Helper.identity(of: Helper.executable) ?? ""
-        try places.prepare(); signal(SIGCHLD, SIG_IGN)
+    public init(places: Places, launchd: Bool, name: String? = nil, wiring: any Wiring = RealWiring(), helper: URL = Helper.executable, onStop: @escaping () -> Void) throws {
+        self.places = places; self.launchd = launchd; self.onStop = onStop; self.helper = helper; identity = Helper.identity(of: helper) ?? ""
+        try places.prepare(); signal(SIGCHLD, SIG_IGN); var why = "", hub: Hub?
+        do { let s = SettingsStore(folder: places.root); hub = try Hub(folder: places.network, name: name ?? Self.macName, wiring: wiring) { s.peek().network } } catch { why = "\(error)" }
+        // One queue for both, so that a stream passes from the network to a session without waiting for another.
+        queue = hub?.queue ?? DispatchQueue(label: "scintora.agent"); trouble = why
+        if let hub { relay = Relay(hub, places: places, work: work) { [weak self] in self?.answer($0) ?? AgentAnswer() } }
         listener = try Listener(places.agentSocket.path, queue) { [weak self] fd in self?.admit(fd) }
-        ready.enter(); work.async { [weak self] in guard let self else { return }; self.bringBack(); self.ready.leave(); self.tidy() }
+        hub?.start(); ready.enter(); work.async { [weak self] in guard let self else { return }; self.bringBack(); self.ready.leave(); self.tidy() }
     }
+    static var macName: String { ProcessInfo.processInfo.environment["SCINTORA_MAC_NAME"] ?? (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac" }
     private func admit(_ fd: Int32) {
         let w = Wire(fd, queue); wires.append(w)
-        w.onClose = { [weak self, unowned w] in self?.wires.removeAll { $0 === w } }
+        w.onClose = { [weak self, unowned w] in self?.wires.removeAll { $0 === w }; self?.relay?.left(w) }
         w.onPacket = { [weak self, unowned w] k, d in
-            guard let self, k == .ask, let a = try? JSONDecoder().decode(AgentAsk.self, from: d) else { return }
-            let to = w; self.work.async { let r = self.answer(a); self.queue.async { to.send(.answer, json: r); if a.what == .stop { self.listener?.stop(); self.listener = nil; self.queue.asyncAfter(deadline: .now() + 0.1) { self.onStop() } } } }
+            guard let self else { return }
+            if k == .net, let a = try? JSONDecoder().decode(NetAsk.self, from: d) { if let r = self.relay { r.hear(a, w) } else { var s = NetState(); s.problem = self.trouble; w.send(.netState, json: s) }; return }
+            if k == .through, let t = try? JSONDecoder().decode(Through.self, from: d) { if let r = self.relay { r.join(w, t) } else { w.close() }; return }
+            guard k == .ask, let a = try? JSONDecoder().decode(AgentAsk.self, from: d) else { return }
+            let to = w; self.work.async { let r = self.answer(a); self.queue.async { to.send(.answer, json: r); if a.what == .stop { self.listener?.stop(); self.listener = nil; self.relay?.close(); self.relay?.hub.quit(); self.queue.asyncAfter(deadline: .now() + 0.1) { self.onStop() } } } }
         }
         w.start()
     }
@@ -49,7 +59,7 @@ public final class Agent: @unchecked Sendable {
     /// A record without a holder is a session that went down with the Mac. Each gets a holder again, and that one decides what may run.
     private func bringBack() {
         let gone = records().filter { (try? wait($0.info.id, for: 0.5)) == nil }
-        for r in gone { if r.info.isPrivate == true { try? FileManager.default.removeItem(at: places.record(r.info.id)); Kept.forget(r.info.id, places) } else { try? Helper.spawn(["hold", r.info.id], places: places) } }
+        for r in gone { if r.info.isPrivate == true { try? FileManager.default.removeItem(at: places.record(r.info.id)); Kept.forget(r.info.id, places) } else { try? Helper.spawn(["hold", r.info.id], path: helper, places: places) } }
         let until = Date.now + 8; for r in gone where r.info.isPrivate != true { while .now < until, (try? wait(r.info.id, for: 0.5)) == nil { usleep(40_000) } }
     }
     private func records() -> [Record] {
@@ -71,7 +81,7 @@ public final class Agent: @unchecked Sendable {
     }
     private func startHolder(_ id: String) throws {
         if (try? wait(id, for: 1)) != nil { return }
-        try Helper.spawn(["hold", id], places: places)
+        try Helper.spawn(["hold", id], path: helper, places: places)
     }
     /// Removes copies of the helper that no session uses any more.
     private func tidy() {

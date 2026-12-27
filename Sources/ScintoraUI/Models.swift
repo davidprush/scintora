@@ -10,7 +10,7 @@ extension AppModel: PromptDesk {
     public var choices: AISettings { settings.ai }
     public func prompt(for id: String) -> PromptModel { if let p = prompts[id] { return p }; let p = PromptModel(id: id, desk: self); prompts[id] = p; return p }
     /// The bar is there for a session that runs a shell and is not taken up by a program on the whole screen.
-    public func showsPrompt(_ id: String) -> Bool { settings.ai.promptBar && status[id]?.state == .running && !prompt(for: id).isAway && settings.ai.promptBar }
+    public func showsPrompt(_ id: String) -> Bool { settings.ai.promptBar && status[id]?.state == .running && !prompt(for: id).isAway && access(to: id) != .watches }
 
     // MARK: Looking for models
 
@@ -46,13 +46,15 @@ extension AppModel: PromptDesk {
 
     public func past(for id: String) -> [PastCommand] { pastLines }
     public func folder(of id: String) -> String { status[id]?.folder ?? "" }
+    public func isElsewhere(_ id: String) -> Bool { SessionBook.parts(id).mac != nil }
+    public func drafted(_ p: PromptModel) { mirror(p.id)?.draft(Draft(p.text, caret: p.caret)) }
     public func waiting(in id: String) -> String? { status[id]?.placed }
     public func ask(_ text: String, from p: PromptModel) {
         guard !settings.ai.noModelsHere else { p.fail(text, "Models are turned off on this Mac."); return }
         guard let m = model else { p.fail(text, settings.ai.model.isEmpty ? "No model is chosen yet." : "The chosen model was not found."); return }
         let id = p.id, s = status[id], v = ProcessInfo.processInfo.operatingSystemVersion.words, shell = s?.info.start?.shell ?? "", from = Date.now
         let q = ScintoraAI.Question(text, shell: ((shell.isEmpty ? Self.loginShell : shell) as NSString).lastPathComponent, folder: ((s?.folder ?? "") as NSString).abbreviatingWithTildeInPath, system: v, output: settings.ai.sharesOutput ? feeds[id]?.use { $0.text(scrollback: false).split(separator: "\n").suffix(40).joined(separator: "\n") } : nil)
-        let key = settings.ai.keyed.contains(m.runner.rawValue) ? KeyChest.read(m.runner.rawValue) : nil, minutes = settings.ai.idleMinutes, h = host, known = index, given = adapter; p.begin(text)
+        let key = settings.ai.keyed.contains(m.runner.rawValue) ? KeyChest.read(m.runner.rawValue) : nil, minutes = settings.ai.idleMinutes, h = host, known = isElsewhere(id) ? CommandIndex() : index, given = adapter; p.begin(text)
         p.task = Task { [weak p] in
             do {
                 let a = try given?(m) ?? Ask.adapter(for: m, key: key, minutes: minutes, host: h), r = try await Ask.run(q, with: a) { c in await MainActor.run { p?.coming = c } }
@@ -84,7 +86,7 @@ extension AppModel: PromptDesk {
     func follow(_ id: String, force: Bool = false) {
         guard !still || force, let s = status[id] else { return }; let p = prompt(for: id), modes = feeds[id]?.use { ($0.onAlternateScreen, $0.mode(.bracketedPaste)) }
         let shell = s.atPrompt ?? Self.shells.contains(s.program), (whole, pastes) = modes ?? (false, false); if pastes, shell { p.knowsPaste = true }
-        let ready = modes != nil && s.state == .running && shell && !whole && (p.knowsPaste ? pastes : Date.now.timeIntervalSince(p.sentAt) > 0.6)
+        let ready = modes != nil && s.state == .running && !isQuiet(id) && shell && !whole && (p.knowsPaste ? pastes : Date.now.timeIntervalSince(p.sentAt) > 0.6)
         if p.isAway != whole { p.isAway = whole }; guard ready != p.isReady else { if whole { hand(id, toShell: true) }; return }; p.isReady = ready
         if ready { hand(id, toShell: false) } else if whole { hand(id, toShell: true) } else { Task { try? await Task.sleep(for: .milliseconds(250)); if !p.isReady { self.hand(id, toShell: true) } } }
     }

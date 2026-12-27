@@ -10,7 +10,7 @@ import ScintoraCore
 
 public enum Helper {
     static let length = 16
-    static var executable: URL { var n: UInt32 = 4096, b = [CChar](repeating: 0, count: 4096); _ = _NSGetExecutablePath(&b, &n); return URL(fileURLWithPath: b.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }).resolvingSymlinksInPath() }
+    public static var executable: URL { var n: UInt32 = 4096, b = [CChar](repeating: 0, count: 4096); _ = _NSGetExecutablePath(&b, &n); return URL(fileURLWithPath: b.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }).resolvingSymlinksInPath() }
     /// A short name made from the helper's contents.
     public static func identity(of u: URL) -> String? { (try? Data(contentsOf: u, options: .mappedIfSafe)).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined().prefix(length).lowercased() } }
 
@@ -64,7 +64,7 @@ public enum Helper {
     /// Ends every session and takes the login item and the helper away. Only for the button that says so.
     public static func remove(_ p: Places) {
         if let c = try? AgentClient(p), let l = try? c.ask(.init(.list)) { for s in l.sessions { _ = try? AgentClient(p).ask(.init(.remove, id: s.id)) } }
-        stop(p); try? FileManager.default.removeItem(at: p.loginItem); for u in [p.run, p.sessions, p.helpers] { try? FileManager.default.removeItem(at: u) }
+        stop(p); try? FileManager.default.removeItem(at: p.loginItem); for u in [p.run, p.sessions, p.helpers, p.network] { try? FileManager.default.removeItem(at: u) }
     }
     @discardableResult private static func launchctl(_ a: String...) -> Int32 {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/launchctl"); p.arguments = a; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -74,7 +74,8 @@ public enum Helper {
 /// Asks the agent one thing at a time. Blocks, so it is used away from the main thread.
 public final class AgentClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "scintora.agent.client"), wire: Wire
-    public init(_ p: Places) throws { wire = Wire(try Socket.connect(p.agentSocket.path), queue); wire.start() }
+    /// With a Mac it is that Mac's helper that answers.
+    public init(_ p: Places, on mac: String? = nil) throws { wire = Wire(try Socket.connect(p.agentSocket.path), queue); wire.start(); if let mac { wire.send(.through, json: Through(mac: mac, session: nil)) } }
     deinit { let w = wire; queue.async { w.close() } }
     public func ask(_ a: AgentAsk, wait: TimeInterval = 12) throws -> AgentAnswer {
         let box = Box<AgentAnswer?>(nil), done = DispatchSemaphore(value: 0)

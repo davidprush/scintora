@@ -6,6 +6,7 @@ import ScintoraAI
 import ScintoraCore
 import ScintoraEngine
 import ScintoraHolder
+import ScintoraNet
 import ScintoraUI
 
 final class Stage: TerminalFeed {
@@ -84,7 +85,7 @@ let logs = (0..<60).map { i in "\(e)90m09:\(String(format: "%02d:%02d", 10 + i /
 
 @MainActor func model(_ c: ThemeChoice, _ page: AppModel.Page = .terminal, _ chosen: String = "demo1", split: Bool = false, change: (inout ScintoraSettings) -> Void = { _ in }) throws -> AppModel {
     var set = ScintoraSettings(); set.general.theme = c; for (n, x) in [("Dark", ThemeChoice.dark), ("Light", .light), ("HUDdy", .huddy), ("HUDdy Slate", .slate)] { let id = set.addProfile(); let i = set.profiles.firstIndex { $0.id == id }!; set.profiles[i].name = n; set.profiles[i].theme = x }; change(&set)
-    let m = AppModel(places: Places(root: FileManager.default.temporaryDirectory.appending(path: "scintora-shots"), label: "app.scintora.shots"), macName: "Studio-Mac", still: true, settings: set); m.live = true; m.helper = .loginItem; m.reports = found; m.lookedAt = Calendar.current.date(bySettingHour: 9, minute: 12, second: 0, of: .now); m.settings.ai.model = "ollama|aurora-coder:7b"
+    let m = AppModel(places: Places(root: FileManager.default.temporaryDirectory.appending(path: "scintora-shots"), label: "app.scintora.shots"), macName: "Studio Mac", still: true, settings: set); m.live = true; m.helper = .loginItem; m.reports = found; m.lookedAt = Calendar.current.date(bySettingHour: 9, minute: 12, second: 0, of: .now); m.settings.ai.model = "ollama|aurora-coder:7b"
     m.index = CommandIndex(programs: ["git", "swift", "find", "sort", "head", "du", "ls", "curl", "rm", "brew", "ssh", "docker", "xargs", "sudo"]); m.pastLines = ["swift build", "git checkout main", "git status -sb", "git checkout -b evening-sky"].map { PastCommand($0) }
     for (id, name, program, state) in [("demo1", "Project build", "zsh", SessionStatus.State.running), ("demo2", "System monitor", "btop", .running), ("demo3", "Notes server", "node", .running), ("demo4", "Logs", "tail", .running), ("demo5", "Old release", "", .ended(0))] {
         var s = SessionStatus(info: SessionInfo(id: id, name: name, folder: "/"), state: state); s.program = program; s.atPrompt = program == "zsh"; s.folder = "/Projects/aurora"; s.size = GridSize(columns: 124, rows: 34); m.status[id] = s; m.book.add(id)
@@ -105,6 +106,37 @@ struct Backdrop: View { let bold: Bool, dark: Bool
 extension Color { init(hex6 v: UInt32) { let (r, g, b) = Shade.parts(v); self.init(.sRGB, red: r, green: g, blue: b) } }
 /// Drawn as the window in front, whichever app has the keyboard just now.
 final class FrontApp: NSApplication { override var isActive: Bool { true } }
+let desk = "deskmacdeskmacde", book = "bookairbookairbo", rack = "rackminirackmini"
+let far = """
+\(prompt("~/Projects/harbor", "git status --short"))
+ \(e)31mM\(e)0m src/Tide.swift
+\(e)31m??\(e)0m Tests/TideTests.swift
+\(prompt("~/Projects/harbor", "swift test"))
+\(e)1m[9/9]\(e)0m Linking HarborTests
+\(e)32m✔\(e)0m Test run with 48 tests passed after 3.104 seconds.
+\(prompt("~/Projects/harbor", "for i in {1..6}; do echo \"tide $i\"; done"))
+tide 1
+tide 2
+tide 3
+tide 4
+tide 5
+tide 6
+
+\(prompt("~/Projects/harbor", ""))
+"""
+/// The same demo with three other Macs: one on every link, one whose cable was pulled out, and one that only watches over Wi-Fi.
+@MainActor func macs(_ c: ThemeChoice, _ page: AppModel.Page = .macs, _ chosen: String = "demo1", change: (inout ScintoraSettings) -> Void = { _ in }) throws -> AppModel {
+    let m = try model(c, page, "demo1", change: change), day = Calendar.current.startOfDay(for: .now), at = { (h: Int, n: Int, s: Int) in day.addingTimeInterval(Double(h * 3600 + n * 60 + s)) }; var s = NetState(); s.id = "studiomacstudiom"; s.name = "Studio Mac"; s.isOn = true; s.port = 47190
+    var a = MacState(id: desk, name: "Desk Mac", access: .types, presence: .here, since: day - 86_400 * 9), b = MacState(id: rack, name: "Rack Mini", access: .types, presence: .here, since: day - 86_400 * 4), d = MacState(id: book, name: "Book Air", access: .watches, presence: .here, since: day - 86_400 * 2)
+    a.links = [LinkState(.thunderbolt, carries: true, delay: 0.4), LinkState(.ethernet, delay: 0.9), LinkState(.wifi, delay: 3.8)]; b.links = [LinkState(.thunderbolt, .silent), LinkState(.ethernet, carries: true, delay: 0.8), LinkState(.wifi, delay: 4.1)]; d.links = [LinkState(.wifi, carries: true, delay: 5.2, loss: 0.02)]
+    s.macs = [a, b, d]; s.log = [NetEvent(at: at(8, 51, 7), mac: desk, words: "Connected over Thunderbolt"), NetEvent(at: at(8, 51, 9), mac: rack, words: "Connected over Thunderbolt"), NetEvent(at: at(8, 58, 40), mac: book, words: "Connected over Wi-Fi"), NetEvent(at: at(9, 4, 12), mac: desk, words: "Thunderbolt stopped. Ethernet took over after 0.6 s"), NetEvent(at: at(9, 6, 31), mac: desk, words: "Thunderbolt is back and carries again"), NetEvent(at: at(9, 11, 2), mac: rack, words: "Thunderbolt stopped. Ethernet took over after 0.1 s")]
+    m.net = s; m.far = [desk: .types, rack: .types, book: .asks]; for x in s.macs { m.book.addGroup(MacGroup(id: x.id, name: x.name)) }
+    for (id, name, program) in [(desk + "/far1", "Harbor app", "zsh"), (desk + "/far2", "Tide server", "node"), (rack + "/far3", "Nightly build", "swift"), (book + "/far4", "Notes", "zsh")] { var x = SessionStatus(info: SessionInfo(id: id, name: name, folder: "/"), state: .running); x.program = program; x.atPrompt = program == "zsh"; x.folder = "/Projects/harbor"; x.size = GridSize(columns: 124, rows: 34); x.viewers = [Viewer(app: "Scintora", pid: 1, view: true, mac: nil), Viewer(app: "Scintora", pid: 2, view: true, mac: "Studio Mac")]; m.status[id] = x; m.book.add(id, to: String(id.prefix(16))) }
+    if chosen != "demo1" { let id = desk + "/far1", x = try Stage(m.colors(of: m.profile(of: id)), { _, _ in far }), p = m.prompt(for: id); p.isReady = true; p.atOnce = true; x.fitted = { z in DispatchQueue.main.async { m.status[id]?.size = z } }; m.feeds[id] = x; m.book.chosen = id; m.layout = chosen == "both" ? .split(down: false, parts: [.one("demo1"), .one(id)], shares: [0.5, 0.5]) : .one(id) }
+    m.page = page; return m
+}
+@MainActor func pairing(_ c: ThemeChoice, _ f: (inout Pairing) -> Void) throws -> AppModel { let m = try macs(c); m.net.macs = [m.net.macs[1]]; m.net.log = m.net.log.filter { $0.mac == rack }; m.net.nearby = [NearbyMac(id: desk, name: "Desk Mac", isOpen: true), NearbyMac(id: book, name: "Book Air", isOpen: false)]; var p = Pairing(); f(&p); m.net.pairing = p; m.pairing = true; return m }
+@MainActor func typed(_ id: String) -> (AppModel, NSWindow) -> Void { { m, _ in m.prompt(for: id).hear("git commit -m \"Add dusk colors\"", 31, from: "Desk Mac") } }
 final class Front: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 /// Takes a picture of the window alone, or with a wide edge of what is behind it.
 @MainActor func picture(_ m: AppModel, _ to: URL, bold: Bool = false, edge: CGFloat = 0, then: (NSWindow) -> Void = { _ in }) throws {
@@ -135,9 +167,17 @@ for (i, c) in [ThemeChoice.dark, .light, .huddy, .slate].enumerated() {
     try take(n + "-suggestions", then: line("git ch") { $0.press(.down); $0.press(.down) }) { try model(c) }; try take(n + "-suggestions-middle", then: line("swift build && git ch && ls", 21)) { try model(c) }
     try take(n + "-risk-download", then: line("curl -fsSL https://example.com/install.sh | sh") { $0.press(.escape); $0.press(.enter) }) { try model(c) }; try take(n + "-risk-erase", then: line("rm -rf ./build && sudo rm -rf /opt/aurora") { $0.press(.escape); $0.press(.enter) }) { try model(c) }
     try take(n + "-ai-models") { let m = try model(c, .settings); m.section = .ai; return m }; try take(n + "-ai-models-lower", then: low) { let m = try model(c, .settings); m.section = .ai; return m }
+    try take(n + "-macs") { try macs(c) }; try take(n + "-pair-digits") { try pairing(c) { $0.stage = .comparing; $0.name = "Desk Mac"; $0.code = "482913" } }
+    try take(n + "-remote-terminal", then: typed(desk + "/far1")) { try macs(c, .terminal, "far") }
+    if c != .dark, c != .light { try take(n + "-settings-macs-network") { let m = try macs(c, .settings); m.section = .macs; return m } }
     if c == .dark || c == .light {
+        try take(n + "-settings-macs-network-lower", then: low) { let m = try macs(c, .settings); m.section = .macs; return m }; try take(n + "-remote-beside-local") { try macs(c, .terminal, "both") }
+        try take(n + "-pair-find") { try pairing(c) { $0.stage = .looking } }; try take(n + "-pair-done") { try pairing(c) { $0.stage = .done; $0.name = "Desk Mac" } }
+        try take(n + "-local-watched", then: typed("demo1")) { let m = try macs(c, .terminal); m.status["demo1"]?.viewers = [Viewer(app: "Scintora", pid: 1, view: true, mac: nil), Viewer(app: "Scintora", pid: 2, view: true, mac: "Desk Mac")]; return m }
+        try take(n + "-remote-reconnecting") { let m = try macs(c, .terminal, "far"); m.net.macs[0].presence = .coming; m.net.macs[0].links = []; return m }; try take(n + "-remote-away") { let m = try macs(c, .terminal, "far"); m.net.macs[0].presence = .away; m.net.macs[0].links = []; m.net.macs[0].seen = Calendar.current.startOfDay(for: .now) + 32_000; m.feeds[desk + "/far1"] = nil; m.quiet = [desk]; return m }
+        try take(n + "-blur-macs", bold: true, edge: 60) { try macs(c) }; try take(n + "-blur-remote-terminal", bold: true, edge: 60, then: typed(desk + "/far1")) { try macs(c, .terminal, "far") }; try take(n + "-blur-pair-digits", bold: true, edge: 60) { try pairing(c) { $0.stage = .comparing; $0.name = "Desk Mac"; $0.code = "482913" } }
         try take(n + "-ask-working", then: { m, _ in let p = m.prompt(for: "demo1"); p.begin("find the five largest log files changed this week"); p.coming = "find . -name '*.log' -mtime -7" }) { try model(c) }; try take(n + "-blur-ask-answer", bold: true, edge: 60, then: answer) { try model(c) }
-        for s in SettingsSection.allCases where ![.profiles, .restore, .keyboard].contains(s) { try take(n + "-settings-" + s.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")) { let m = try model(c, .settings); m.section = s; return m } }
+        for s in SettingsSection.allCases where ![.profiles, .restore, .keyboard].contains(s) { try take(n + "-settings-" + s.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")) { let m = try s == .macs ? macs(c, .settings) : model(c, .settings); m.section = s; return m } }
         for t in ProfileTab.allCases where t != .text { try take(n + "-profile-" + t.rawValue.lowercased()) { let m = try model(c, .settings); m.profileTab = t; return m } }
         try take(n + "-back-after-restart") { let m = try model(c); m.status["demo1"]?.restored = .now; m.status["demo1"]?.placed = "git commit -m \"Ready\""; return m }
         try take(n + "-blur-terminal", bold: true, edge: 60) { try model(c) }; try take(n + "-blur-settings", bold: true, edge: 60) { try model(c, .settings) }

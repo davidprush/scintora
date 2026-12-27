@@ -17,7 +17,12 @@ import ScintoraCore
     func raw(_ s: String, to id: String)
     func ask(_ text: String, from p: PromptModel)
     func stopAsking(_ p: PromptModel)
+    /// The line changed here, so other windows on the session show it as well.
+    func drafted(_ p: PromptModel)
+    /// The session runs on another Mac.
+    func isElsewhere(_ id: String) -> Bool
 }
+extension PromptDesk { public func drafted(_ p: PromptModel) {}; public func isElsewhere(_ id: String) -> Bool { false } }
 public struct Said: Equatable, Sendable { public var question: String, why: String, changes: String, model: String, seconds: Double, notes: [String]
     public init(question: String, why: String, changes: String, model: String, seconds: Double, notes: [String] = []) { self.question = question; self.why = why; self.changes = changes; self.model = model; self.seconds = seconds; self.notes = notes }
 }
@@ -46,6 +51,9 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     /// Changes the text in the view so that Undo knows about it. Without a view the text is changed here.
     @ObservationIgnored package var write: ((_ text: String, _ caret: Int) -> Void)?
     @ObservationIgnored var clock: () -> Date = { .now }
+    /// The Mac on which the line is being typed, when that is another one.
+    public private(set) var typist: String?
+    @ObservationIgnored private var hearing = false
     private var forced = false
     @ObservationIgnored private var hushed: Int?
     @ObservationIgnored private var landed = Date.distantPast
@@ -74,7 +82,7 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     /// The view tells every change of the text or the caret here.
     public func edited(_ t: String, caret c: Int) {
         if t == text { if c != caret { caret = c; if !searching { looking?.cancel(); items = [] } }; return }
-        text = t; caret = c; refused = false; place = nil
+        text = t; caret = c; refused = false; place = nil; if !hearing { typist = nil; desk?.drafted(self) }
         if t.isEmpty { phase = .idle; forced = false; hushed = nil }; if case .failed = phase { phase = .idle }
         judge(); if searching { search() } else { look(asked: false) }
     }
@@ -82,6 +90,10 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
         let c = desk?.choices ?? AISettings(), i = desk?.index ?? CommandIndex(), marked = English.marked(text) != nil
         isEnglish = marked || (c.spotsPlainEnglish && said == nil && English.isLikely(text) { i.has($0) }); if said != nil, !marked { isEnglish = false; forced = false }
         let line = text.isEmpty ? desk?.waiting(in: id) ?? "" : text; risks = willAsk || line.isEmpty ? [] : Guard(strict: c.strict, aliases: i.aliases).check(line)
+    }
+    /// The line as it is being typed in another window. Nothing is suggested here for it, and it can be typed on.
+    package func hear(_ t: String, _ c: Int, from mac: String?) {
+        guard !isAsking else { return }; hearing = true; defer { hearing = false }; let c = min(max(0, c), t.utf16.count); if t != text { phase = .idle; forced = false }; if let w = write { w(t, c) }; if text != t || caret != c { edited(t, caret: c) }; shut(); typist = t.isEmpty ? nil : mac
     }
     /// The person changed a choice, so the line is looked at again.
     func again() { judge() }
@@ -128,7 +140,7 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     private func take(_ s: Suggestion) { let a = s.applied(to: text), more = s.kind == .folder || a.text.hasSuffix(" "); shut(); hushed = nil; set(a.text, a.caret); if !more { shut() } }
     private func shut() { looking?.cancel(); items = []; row = 0; picked = false; searching = false }
     private func search() { items = suggester.search(text); row = 0; picked = false }
-    private var suggester: Suggester { Suggester(index: desk?.index ?? CommandIndex(), past: desk?.past(for: id) ?? [], folder: desk?.folder(of: id) ?? "") }
+    private var suggester: Suggester { var s = Suggester(index: desk?.index ?? CommandIndex(), past: desk?.past(for: id) ?? [], folder: desk?.folder(of: id) ?? ""); s.isElsewhere = desk?.isElsewhere(id) == true; return s }
     private func look(asked: Bool, now: Bool = false) {
         looking?.cancel(); guard asked || (desk?.choices.suggests != false && !willAsk && !text.isEmpty) else { items = []; return }
         let s = suggester, t = text, c = caret

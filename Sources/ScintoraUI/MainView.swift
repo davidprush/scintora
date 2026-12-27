@@ -18,10 +18,14 @@ public struct MainView: View {
             }
             bottom
         }
-        .background(Backing(.window)).background(WindowLook(dark: t.dark)).environment(\.look, t).environment(\.awake, model.still).environment(\.colorScheme, t.dark ? .dark : .light).tint(Color(hex: t.accent)).ignoresSafeArea().transformEnvironment(\.controlActiveState) { if model.still { $0 = .key } }
+        .background(Backing(.window)).background(WindowLook(dark: t.dark))
+        .overlay { if model.pairing { PairSheet(model: model) } }.environment(\.look, t).environment(\.awake, model.still).environment(\.colorScheme, t.dark ? .dark : .light).tint(Color(hex: t.accent)).ignoresSafeArea().transformEnvironment(\.controlActiveState) { if model.still { $0 = .key } }
         .alert(model.question.map { model.words($0).title } ?? "", isPresented: Binding { model.question != nil } set: { if !$0 { model.question = nil } }, presenting: model.question) { q in
             Button(model.words(q).button, role: .destructive) { model.answer(q) }; Button("Cancel", role: .cancel) {}
         } message: { Text(model.words($0).text) }
+        .alert("Let “\(model.asking?.name ?? "")” type here?", isPresented: Binding { model.asking != nil && !model.still } set: { _ in }, presenting: model.asking) { m in
+            Button("Allow") { model.allow(m.id, .types) }; Button("Watch Only", role: .cancel) { model.allow(m.id, .watches) }
+        } message: { _ in Text("It can then type and run commands in the sessions of this Mac. What was typed so far waits for your answer. You can change this on the Macs page at any time.") }
         .alert("That did not work", isPresented: Binding { model.problem != nil } set: { if !$0 { model.problem = nil } }, presenting: model.problem) { _ in Button("OK") {} } message: { Text($0) }
         .alert("Settings", isPresented: Binding { model.notice != nil } set: { if !$0 { model.notice = nil } }, presenting: model.notice) { _ in Button("OK") {} } message: { Text($0) }
     }
@@ -52,6 +56,7 @@ public struct MainView: View {
         func item(_ a: String, _ b: String) -> some View { HStack(spacing: 5) { Text(a).font(t.label(10, .bold)).foregroundStyle(Color(hex: t.text2)); Text(b).font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)) }.lineLimit(1).accessibilityElement(children: .combine) }
         return HStack(spacing: 18) {
             item("SESSIONS", "\(model.running) running"); item("HELPER", { switch model.helper { case .starting: "starting"; case .loginItem: "login item"; case .direct: "until restart"; case .failed: "stopped" } }())
+            if !model.net.macs.isEmpty { item("MACS", "\(model.macs) of \(model.net.macs.count) connected") }
             item("PROFILE", p.name); item("FONT", "\(f.name) \(f.size.formatted()) pt"); item("MODEL", model.modelWords); Spacer(); item("THEME", model.settings.general.theme == .system ? "System · macOS \(model.macIsDark ? "dark" : "light")" : model.theme.name)
         }.padding(.horizontal, 14).frame(height: 29).background(Backing(.bar)).overlay(alignment: .top) { t.line.frame(height: t.hair) }
     }

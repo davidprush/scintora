@@ -31,12 +31,16 @@ public struct MacGroup: Codable, Equatable, Identifiable, Sendable {
     public var host: String { mac ?? id }
     public init(id: String, name: String, open: Bool = true, sessions: [String] = [], mac: String? = nil) { self.mac = mac; self.id = id; self.name = name; self.open = open; self.sessions = sessions }
 }
+/// What is remembered of a session on another Mac, to show it while that Mac is away. The profile is this Mac's own choice.
+public struct FarNote: Codable, Equatable, Sendable { public var name: String, profile: String?; public init(name: String, profile: String? = nil) { self.name = name; self.profile = profile } }
 /// The order of the list at the side. It holds only ids; what each session is comes from its holder.
 public struct SessionBook: Codable, Equatable, Sendable {
     public static let here = "this-mac"
     public private(set) var groups: [MacGroup]
     public var chosen: String?
+    public var far: [String: FarNote]?
     public init(macName: String) { groups = [MacGroup(id: Self.here, name: macName)] }
+    public var order: [String] { groups.flatMap(\.sessions) }
     public var count: Int { groups.reduce(0) { $0 + $1.sessions.count } }
     public func group(of session: String) -> MacGroup? { groups.first { $0.sessions.contains(session) } }
 
@@ -46,7 +50,7 @@ public struct SessionBook: Codable, Equatable, Sendable {
     }
     public mutating func remove(_ session: String) {
         guard let g = groups.firstIndex(where: { $0.sessions.contains(session) }), let i = groups[g].sessions.firstIndex(of: session) else { return }
-        groups[g].sessions.remove(at: i)
+        groups[g].sessions.remove(at: i); far?[session] = nil
         if chosen == session { let s = groups[g].sessions; chosen = s.isEmpty ? groups.flatMap(\.sessions).first : s[min(i, s.count - 1)] }
     }
     /// Puts a session before another of the same Mac, or last when before is nil. It can go to another group of the same Mac, but not to another Mac, because its shell runs where it runs.
@@ -72,7 +76,12 @@ public struct SessionBook: Codable, Equatable, Sendable {
     public mutating func addGroup(_ g: MacGroup) { if !groups.contains(where: { $0.id == g.id }) { groups.append(g) } }
     public mutating func setOpen(_ id: String, _ open: Bool) { if let i = groups.firstIndex(where: { $0.id == id }) { groups[i].open = open } }
     public mutating func rename(group id: String, _ name: String) { if let i = groups.firstIndex(where: { $0.id == id }) { groups[i].name = String(name.prefix(60)); groups[i].renamed = true } }
-    public mutating func follow(macName: String) { if let i = groups.firstIndex(where: { $0.id == Self.here }), groups[i].renamed != true { groups[i].name = macName } }
+    public func sessions(on mac: String) -> [String] { groups.filter { $0.host == mac }.flatMap(\.sessions) }
+    /// The Mac is no longer paired. Its groups go, and its sessions go on where they are.
+    public mutating func forget(mac: String) { guard mac != Self.here else { return }; for s in sessions(on: mac) { remove(s) }; groups.removeAll { $0.host == mac } }
+    /// Sessions of other Macs carry that Mac's name in front, so that no Mac can take the place of a session here.
+    public static func parts(_ id: String) -> (mac: String?, id: String) { id.firstIndex(of: "/").map { (String(id[..<$0]), String(id[id.index(after: $0)...])) } ?? (nil, id) }
+    public mutating func follow(macName: String, of mac: String = here) { if let i = groups.firstIndex(where: { $0.id == mac }), groups[i].renamed != true { groups[i].name = macName } }
     /// Makes the list match the sessions that exist: new ones go last, missing ones leave, and the order stays.
     public mutating func match(_ existing: [String], in group: String = SessionBook.here) {
         guard groups.contains(where: { $0.id == group }) else { return }

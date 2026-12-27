@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+The same sessions on all your Macs. Not a public release.
+
+- Pair two Macs with six digits, found with Bonjour or by address. Typing works right after both agree.
+- Sessions of a paired Mac are in the sidebar with the same screen, scrollback, title, folder and prompt line, live on both.
+- Every link between two Macs stays open. When one stops, the next one takes over with no line lost, and a better one is used again when it is steady. The order is yours.
+- Each Mac may type, ask first or only watch. Revoke ends its access at once.
+- The Macs page shows links, delay and access. Settings › Macs & Network has the order of links, finding Macs, reconnecting, staying awake, the port and the keys.
+- The command beside a risk warning is easier to read.
+
 ## 0.3.0
 
 A prompt bar, suggestions and local models. Not a public release.

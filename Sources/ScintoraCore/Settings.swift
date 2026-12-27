@@ -106,7 +106,7 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var addresses: [String: String] = [:], folders: [String] = [], keyed: [String] = []
     public init() {}
 }
-public struct NetworkSettings: Codable, Equatable, Sendable { public var links = ["thunderbolt", "ethernet", "wifi"], reconnects = true, staysAwake = false, asksFirst = true; public init() {} }
+public struct NetworkSettings: Codable, Equatable, Sendable { public var links = ["thunderbolt", "ethernet", "wifi"], discovers = true, reconnects = true, staysAwake = false, asksFirst = false, port: UInt16 = 47190; public init() {} }
 
 public struct ScintoraSettings: Codable, Equatable, Sendable {
     public static let current = 2

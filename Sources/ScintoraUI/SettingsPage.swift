@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import ScintoraCore
 import ScintoraHolder
+import ScintoraNet
 import ScintoraRender
 
 public enum SettingsSection: String, CaseIterable, Sendable { case general = "General", profiles = "Profiles", window = "Window & Splits", shell = "Shell & Startup", keyboard = "Keyboard", bell = "Bell & Alerts", restore = "Scrollback & Restore", ai = "AI & Models", macs = "Macs & Network", privacy = "Security & Privacy", advanced = "Advanced" }
@@ -16,7 +17,7 @@ struct Place: Identifiable { let words: String, also: String, section: SettingsS
         Place("Background opacity and blur", .profiles, .window, "transparent translucent image picture"), Place("Padding", .profiles, .window, "margin"), Place("Columns and rows", .profiles, .window, "size"), Place("Titles", .profiles, .tab, "tab name path folder activity"), Place("Startup command", .profiles, .shell), Place("Starting folder", .profiles, .shell, "working directory home"), Place("Environment", .profiles, .shell, "variables env"), Place("When the shell exits", .profiles, .shell, "close"), Place("Ask before ending", .profiles, .shell, "confirm"),
         Place("Option as Meta", .profiles, .keyboard, "alt esc"), Place("Keys that send text", .profiles, .keyboard, "escape map function"), Place("Copy on select", .profiles, .keyboard, "mouse clipboard"), Place("Mouse reporting", .profiles, .keyboard, "programs vim tmux"), Place("TERM type", .profiles, .advanced, "terminfo xterm"), Place("Delete sends Control-H", .profiles, .advanced), Place("Language variables", .profiles, .advanced, "locale lang"),
         Place("Dim other panes", .window, nil, "split"), Place("⌘1–9", .window, nil, "number"), Place("Login shell", .shell, nil, "zsh bash fish"), Place("Shortcuts", .keyboard, nil, "keys clear reset restart new session split tabs copy paste find"), Place("Bell", .bell, nil, "sound flash badge bounce alert"),
-        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio llama.cpp jan apple local runner discover address port key"), Place("Ask in plain English", .ai, nil, "prompt question english # command i trigger"), Place("Prompt bar", .ai, nil, "editor input suggestions autocomplete completion"), Place("Risky commands", .ai, nil, "guard sudo rm erase command return safety strict"), Place("Links between Macs", .macs, nil, "thunderbolt ethernet wi-fi"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Remove Scintora", .advanced, nil, "uninstall")]
+        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio llama.cpp jan apple local runner discover address port key"), Place("Ask in plain English", .ai, nil, "prompt question english # command i trigger"), Place("Prompt bar", .ai, nil, "editor input suggestions autocomplete completion"), Place("Risky commands", .ai, nil, "guard sudo rm erase command return safety strict"), Place("Order to try", .macs, nil, "links between macs thunderbolt ethernet wi-fi fallback failover"), Place("Paired Macs", .macs, nil, "pair remove revoke access allow watch only six digits"), Place("Find Macs by themselves", .macs, nil, "bonjour discovery address"), Place("Reconnect by itself", .macs, nil, "sleep wake network"), Place("Keep this Mac awake on power", .macs, nil, "sleep"), Place("Ask before a Mac types here", .macs, nil, "permission first time"), Place("Port", .macs, nil, "network firewall number"), Place("Encryption", .macs, nil, "security key fingerprint noise curve25519"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Remove Scintora", .advanced, nil, "uninstall")]
     static func find(_ s: String) -> [Place] { let w = s.lowercased().split(separator: " "); return all.filter { p in let t = (p.words + " " + p.also + " " + p.section.rawValue).lowercased(); return w.allSatisfy { t.contains($0) } } }
 }
 struct SettingsSide: View {
@@ -40,7 +41,7 @@ struct SettingsStrip: View {
         let t = model.theme, p = model.edited, s = model.section
         HStack(spacing: 7) {
             Chip(s.rawValue.uppercased(), t.accent)
-            if s == .macs { Chip("USED BY A LATER VERSION", t.warn) }
+            if s == .macs { Chip("ENCRYPTED", t.good) }
             if s.usesProfile { Chip("PROFILE · " + p.name.uppercased(), t.good); if model.settings.defaultProfile == p.id { Chip("DEFAULT", t.cyan) } }
             Spacer(minLength: 8)
             if s == .profiles {
@@ -255,12 +256,34 @@ struct SettingsPage: View {
     // MARK: Later versions
 
     @ViewBuilder private var macs: some View {
-        Panel("Links between Macs", "a later version") {
-            Words("This version talks to no other Mac. What you choose here is kept for then.")
-            ForEach(Array(model.settings.network.links.enumerated()), id: \.element) { i, n in Row("\(i + 1). " + (["thunderbolt": "Thunderbolt", "ethernet": "Ethernet", "wifi": "Wi-Fi"][n] ?? n)) { HStack(spacing: 5) { Button("↑") { model.settings.network.links.swapAt(i, i - 1) }.disabled(i == 0).accessibilityLabel("Earlier"); Button("↓") { model.settings.network.links.swapAt(i, i + 1) }.disabled(i + 1 == model.settings.network.links.count).accessibilityLabel("Later") }.buttonStyle(Push()) } }
-            Switch("Reconnect by itself", "", $model.settings.network.reconnects); Switch("Keep this Mac awake on power", "", $model.settings.network.staysAwake); Switch("Ask before a Mac types here for the first time", "", $model.settings.network.asksFirst)
+        Panel("Paired Macs", model.net.macs.isEmpty ? "none yet" : "\(model.macs) of \(model.net.macs.count) connected") {
+            if model.net.macs.isEmpty { Words("Paired Macs show each other's sessions live, and both can type in them.") }
+            else { HStack { Text("MAC").frame(maxWidth: .infinity, alignment: .leading); Text("LINK NOW").frame(width: 210, alignment: .leading); Text("HERE IT MAY").frame(width: 170, alignment: .leading); Color.clear.frame(width: 78, height: 1) }.font(t.label(10)).foregroundStyle(Color(hex: t.muted)).padding(.vertical, 6).accessibilityHidden(true) }
+            ForEach(model.net.macs) { m in
+                HStack { VStack(alignment: .leading, spacing: 1) { Text(m.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color(hex: t.text)); Text("Paired " + m.since.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 11)).foregroundStyle(Color(hex: t.muted)) }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 5) { LinkChip(m, long: true); if m.presence == .coming || m.presence == .away { Button("Connect") { model.connect(m.id) } } }.frame(width: 210, alignment: .leading); AccessPick(model: model, mac: m).frame(width: 170, alignment: .leading); Button("Revoke…") { model.propose(.revoke(m.id)) }.buttonStyle(Push(bad: true)).frame(width: 78, alignment: .trailing)
+                }.buttonStyle(Push()).padding(.vertical, 5).overlay(alignment: .bottom) { t.line.opacity(0.65).frame(height: t.hair) }.accessibilityElement(children: .contain).accessibilityLabel(m.name)
+            }
+            Row("Add another", "Both Macs show the same six digits, and both people say so.") { Button("Pair a Mac…") { model.openPairing() }.buttonStyle(Push(strong: true)).disabled(!model.still && model.line == nil) }
+            if let p = model.net.problem { Text(p).font(.system(size: 11.5)).foregroundStyle(Color(hex: t.warn)).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6) }
+        }
+        Panel("Order to try", "the first one that works carries, and the others stay ready") {
+            let kinds = LinkOrder(model.settings.network.links).kinds.filter { $0 != .other }
+            ForEach(Array(kinds.enumerated()), id: \.element) { i, k in Row("\(i + 1). \(k.title)", [LinkKind.thunderbolt: "A cable straight from Mac to Mac.", .ethernet: "A network cable or adapter.", .wifi: "Works without any cable."][k] ?? "") { HStack(spacing: 7) { Image(systemName: k.sign).foregroundStyle(Color(hex: k.tone(t))).accessibilityHidden(true); Button("↑") { swap(kinds, i, i - 1) }.disabled(i == 0).accessibilityLabel("\(k.title) earlier"); Button("↓") { swap(kinds, i, i + 1) }.disabled(i + 1 == kinds.count).accessibilityLabel("\(k.title) later") }.buttonStyle(Push()) } }
+            Words("A link that stops is left within a second. A better one is used again after two good checks. Sessions and what you type go on.")
+        }
+        Panel("Connecting") {
+            Switch("Find Macs by themselves", "Bonjour: Macs with Scintora on the same network see each other by name.", $model.settings.network.discovers); Switch("Reconnect by itself", "After sleep, a change of network or a restart. If off, use Connect Now.", $model.settings.network.reconnects)
+            Switch("Keep this Mac awake on power", "While a Mac is paired. The display may still sleep.", $model.settings.network.staysAwake); Switch("Ask before a Mac types here for the first time", "What a newly paired Mac gets unless you choose otherwise while pairing.", $model.settings.network.asksFirst)
+            Row("Port", "Used for paired Macs. Another one is taken when it is busy.") { PortEntry(port: $model.settings.network.port) }
+        }
+        Panel("Security") {
+            Row("Every link is encrypted", "ChaCha20-Poly1305 with fresh keys for each connection. Both Macs prove who they are.") { Chip(t.native ? "Always on" : "ALWAYS ON", t.good) }
+            Row("This Mac's key", "Curve25519. It is in a file only your account can read, and it never leaves this Mac.") { Text(model.net.id.isEmpty ? "made when you pair" : stride(from: 0, to: model.net.id.count, by: 4).map { String(model.net.id.dropFirst($0).prefix(4)) }.joined(separator: " ")).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled) }
+            Row("Private sessions", "Other Macs never see that they exist.") { Text("Never shared") }; Row("Listening", model.net.isOn ? "Only paired Macs get past the first message." : "Nothing listens until a Mac is paired.") { Text(model.net.isOn ? "Port \(String(model.net.port))" : "Off") }
         }
     }
+    private func swap(_ k: [LinkKind], _ a: Int, _ b: Int) { var k = k; k.swapAt(a, b); model.settings.network.links = k.map(\.rawValue) }
 
     // MARK: Privacy and the rest
 
@@ -270,7 +293,7 @@ struct SettingsPage: View {
             Switch("Save the text of sessions", "For after the Mac restarts. It may hold whatever was on the screen.", $model.settings.recovery.saves); Row("Private sessions", "Their text is never saved, and they don't come back after the Mac restarts.") { Button("New Private Session") { model.new(isPrivate: true) }.buttonStyle(Push()) }
             Row("Where", "Only your account can read it.") { Text("Library → Application Support → Scintora") }
         }
-        Panel("Network") { Words("Scintora speaks to the model programs on this Mac, and to another address only if you typed it in under AI & Models. It sends no usage figures and looks for no updates. The helper and the app talk through a private socket that only your account can use.") }
+        Panel("Network") { Words("Scintora speaks to the model programs on this Mac, and to another address only if you typed it in under AI & Models. It speaks to other Macs only after you paired them with six digits, always encrypted, and straight from Mac to Mac. It sends no usage figures and looks for no updates. The helper and the app talk through a private socket that only your account can use.") }
     }
     @ViewBuilder private var advanced: some View { Panel("Terminal") { Row("Terminal type and input", "They belong to a profile.") { Button("Open Profiles → Advanced") { model.section = .profiles; model.profileTab = .advanced }.buttonStyle(Push()) } }; Panel("Scintora") { Row("Version") { Text(ScintoraVersion.number) }; uninstall } }
 
@@ -289,3 +312,12 @@ struct SettingsPage: View {
     private func fit(_ p: Profile) { guard let v = model.terminal ?? model.anyTerminal, let w = v.window, let g = v.grid else { model.problem = "Open a session first, so that there is a terminal to measure."; return }; let c = model.font(of: p).cell; var f = w.frame; let dw = CGFloat(p.columns - g.columns) * c.width, dh = CGFloat(p.rows - g.rows) * c.height; f.size.width += dw; f.size.height += dh; f.origin.y -= dh; w.setFrame(w.constrainFrameRect(f, to: w.screen), display: true, animate: true) }
 }
 extension Array { subscript(at i: Int) -> Element? { indices.contains(i) ? self[i] : nil }; func appending(_ x: [Element]) -> [Element] { self + x } }
+
+/// A port from 1024 to 65535. Anything else is put back.
+struct PortEntry: View {
+    @Binding var port: UInt16
+    @State private var text = ""
+    @FocusState private var typing: Bool
+    var body: some View { Entry("47190", $text, mono: true, width: 78).focused($typing).onAppear { text = String(port) }.onChange(of: port) { text = String(port) }.onSubmit(take).onChange(of: typing) { if !typing { take() } }.accessibilityLabel("Port") }
+    private func take() { if let n = UInt16(text.trimmingCharacters(in: .whitespaces)), n >= 1024 { port = n } else { text = String(port) } }
+}

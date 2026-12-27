@@ -4,23 +4,24 @@ import ScintoraCore
 import ScintoraEngine
 
 public final class SessionMirror: @unchecked Sendable {
-    public enum Event: Sendable { case changed, status(SessionStatus), bell, closed }
+    public enum Event: Sendable { case changed, status(SessionStatus), bell, closed, draft(Draft) }
     public let id: String
     private let queue: DispatchQueue, wire: Wire, view: Bool, scrollback: Int, onEvent: @Sendable (Event) -> Void
     private var engine: GhosttyEngine?, colors: TerminalColors, next: UInt64 = 0, current: SessionStatus?, held = false
-    private var alive = true, look: Look?
+    private var alive = true, isMute = false, look: Look?
     /// How this window shows the session. It is given again to every new copy of the screen.
     public struct Look: Equatable, Sendable { public var engine = EngineLook(), cursor = CursorChoice.block, blinks = false, scrollback: Int? = 100_000; public init() {} }
 
     /// onEvent is called on the mirror's own queue.
-    public init(id: String, places: Places, app: String, view: Bool = true, colors: TerminalColors = Theme.dark.terminal, scrollback: Int = 100_000, readsCopies: Bool = true, onEvent: @escaping @Sendable (Event) -> Void) throws {
+    /// With a Mac the session is one of that Mac's, and the helper carries everything there and back.
+    public init(id: String, on mac: String? = nil, places: Places, app: String, view: Bool = true, colors: TerminalColors = Theme.dark.terminal, scrollback: Int = 100_000, readsCopies: Bool = true, onEvent: @escaping @Sendable (Event) -> Void) throws {
         self.id = id; self.view = view; self.colors = colors; self.scrollback = scrollback; self.onEvent = onEvent
         queue = DispatchQueue(label: "scintora.mirror.\(id)", qos: .userInteractive)
-        wire = Wire(try Socket.connect(places.socket(id).path), queue)
+        wire = Wire(try Socket.connect(mac == nil ? places.socket(id).path : places.agentSocket.path), queue)
         queue.sync {
             wire.onPacket = { [weak self] in self?.hear($0, $1) }
             wire.onClose = { [weak self] in self?.alive = false; self?.onEvent(.closed) }
-            wire.start(); wire.send(.hello, json: Hello(app: app, view: view, engine: readsCopies ? GhosttyEngine.library : "")); if view { wire.send(.colors, json: colors) }
+            wire.start(); if let mac { wire.send(.through, json: Through(mac: mac, session: id)) }; wire.send(.hello, json: Hello(app: app, view: view, engine: readsCopies ? GhosttyEngine.library : "")); if view, mac == nil { wire.send(.colors, json: colors) }
         }
     }
     public func close() { queue.async { self.wire.close() } }
@@ -43,6 +44,7 @@ public final class SessionMirror: @unchecked Sendable {
             e.write(Data(d.dropFirst(8))); next = at + UInt64(d.count - 8); if !e.mode(.synchronized) { onEvent(.changed) } else if !held { held = true; queue.asyncAfter(deadline: .now() + 0.15) { self.held = false; self.onEvent(.changed) } }
         case .resized: if let s = try? JSONDecoder().decode(GridSize.self, from: d) { engine?.resize(columns: s.columns, rows: s.rows, cellWidth: s.cellWidth, cellHeight: s.cellHeight); onEvent(.changed) }
         case .bell: onEvent(.bell)
+        case .drafted: if let x = try? JSONDecoder().decode(Draft.self, from: d) { onEvent(.draft(x)) }
         default: break
         }
     }
@@ -52,7 +54,10 @@ public final class SessionMirror: @unchecked Sendable {
     public var isAlive: Bool { queue.sync { alive } }
     public var position: UInt64 { queue.sync { next } }
 
-    public func send(_ d: Data) { guard !d.isEmpty else { return }; queue.async { self.wire.send(.keys, d) } }
+    public func send(_ d: Data) { guard !d.isEmpty else { return }; queue.async { if self.isMute { self.onEvent(.bell) } else { self.wire.send(.keys, d) } } }
+    /// While the other Mac can't be reached nothing is typed there, so that no key arrives much later than it was meant.
+    public func mute(_ on: Bool) { queue.async { self.isMute = on } }
+    public func draft(_ d: Draft) { queue.async { if !self.isMute { self.wire.send(.draft, json: d) } } }
     public func resize(_ s: GridSize) { queue.async { self.wire.send(.size, json: s) } }
     public func setColors(_ c: TerminalColors) { queue.async { self.colors = c; self.engine?.setColors(c); self.wire.send(.colors, json: c); self.onEvent(.changed) } }
     public func setLook(_ l: Look) { queue.async { guard l != self.look else { return }; self.look = l; self.dress(); self.onEvent(.changed) } }

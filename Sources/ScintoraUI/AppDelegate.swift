@@ -20,6 +20,8 @@ import ScintoraHolder
     public func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows v: Bool) -> Bool { if !v { open() }; return true }
     public func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { false }
     public func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
+    /// Nobody can compare digits without a window.
+    public func windowWillClose(_ n: Notification) { if model.pairing { model.closePairing() } }
     public func applicationWillTerminate(_ n: Notification) { model.saveNow(); model.stopModels() }
     public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
     public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
