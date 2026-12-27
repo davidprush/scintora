@@ -288,7 +288,7 @@ struct SettingsPage: View {
         Panel("Security") {
             Row("Every link is encrypted", "ChaCha20-Poly1305 with fresh keys for each connection. Both Macs prove who they are.") { Chip(t.native ? "Always on" : "ALWAYS ON", t.good) }
             Row("This Mac's key", "Curve25519. It is in a file only your account can read, and it never leaves this Mac.") { Text(model.net.id.isEmpty ? "made when you pair" : stride(from: 0, to: model.net.id.count, by: 4).map { String(model.net.id.dropFirst($0).prefix(4)) }.joined(separator: " ")).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled) }
-            Row("Private sessions", "Other Macs never see that they exist.") { Text("Never shared") }; Row("Listening", model.net.isOn ? "Only paired Macs get past the first message." : "Nothing listens until a Mac is paired.") { Text(model.net.isOn ? "Port \(String(model.net.port))" : "Off") }
+            Row("Private sessions", "Other Macs never see that they exist.") { Text("Never shared") }; Row("Listening", "Scintora listens from launch. Only paired Macs get past the first message, and pairing is accepted only while Pair a Mac is open.") { Text(model.net.isOn ? "Port \(String(model.net.port))" : "Starting") }
         }
     }
     private func swap(_ k: [LinkKind], _ a: Int, _ b: Int) { var k = k; k.swapAt(a, b); model.settings.network.links = k.map(\.rawValue) }

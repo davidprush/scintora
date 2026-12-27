@@ -34,7 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-<key>NSLocalNetworkUsageDescription</key><string>Scintora finds and connects to your other Macs to share terminal sessions with them. It starts only when you pair a Mac.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Scintora finds and connects to your other Macs to share terminal sessions with them. It listens so your other Macs can find this one and pair with it.</string>
 <key>NSBonjourServices</key><array><string>_scintora._tcp</string></array>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.scintora.url</string><key>CFBundleURLSchemes</key><array><string>scintora</string></array></dict></array>
 <key>NSHumanReadableCopyright</key><string>MIT License. See Resources for the licences of the parts it includes.</string>

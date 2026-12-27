@@ -80,6 +80,7 @@ answered by a model **on your own Mac**, and paired Macs share live, mirrored se
 | ![Blurred glass translucency](docs/screenshots/scintora-blur-glass.png) | ![Expand Terminal focus mode](docs/screenshots/scintora-expand-terminal.png) |
 | ![A session mirrored live from another Mac](docs/screenshots/scintora-remote-mirror.png) | ![The Macs page with Thunderbolt, Ethernet and Wi-Fi links](docs/screenshots/scintora-macs.png) |
 | ![Settings: AI & Models finds local runners without loading a model](docs/screenshots/scintora-ai-models.png) | ![Settings: General, with the four themes](docs/screenshots/scintora-settings.png) |
+![Pair a Mac: nearby Macs and a typed address](docs/screenshots/scintora-pair.png)
 
 ## Keyboard shortcuts
 
@@ -166,6 +167,8 @@ not watch what you type straight into a program.
    something is between the two Macs, so choose **They Differ**.
 3. The other Mac's sessions are now in the sidebar, and you can type at once.
 
+Scintora listens on every network interface from launch, on port 47190 or the next free port, and shows that port in **Pair a Mac** and in **Settings › Macs & Network**. You can type a host, a host and port, or an IPv6 address, with or without brackets. Both Bonjour discovery and a typed address work while Scintora is open on the other Mac; pairing itself is accepted only while **Pair a Mac** is open there.
+
 macOS may ask on each Mac whether Scintora may use the local network and accept connections. An ad-hoc
 signature changes with every build, so it may ask again after an update.
 
@@ -206,12 +209,12 @@ as the same user. A `draft` only places a command in the prompt bar for you to r
 
 ### Download the DMG
 
-1. Download `Scintora-1.1.1.dmg` and `SHA256SUMS-1.1.1.txt` from the
+1. Download `Scintora-1.1.2.dmg` and `SHA256SUMS-1.1.2.txt` from the
    [Releases](https://github.com/davidprush/scintora/releases) page.
 2. Check the download:
 
    ```sh
-   shasum -a 256 -c SHA256SUMS-1.1.1.txt
+   shasum -a 256 -c SHA256SUMS-1.1.2.txt
    ```
 
 3. Open the DMG and drag **Scintora** to **Applications**.

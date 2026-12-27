@@ -76,7 +76,7 @@ struct ChromeUITests {
 
     @Test func coldStartRoundTripAllChromeCombinationsAndTerminateFlush() throws {
         func makePlaces() throws -> Places {
-            let root = URL(fileURLWithPath: "/tmp/sct-persist-(UUID().uuidString)", isDirectory: true)
+            let root = URL(fileURLWithPath: "/tmp/sct-persist-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             return Places(root: root, label: "test")
         }

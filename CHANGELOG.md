@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.2 — 2026-12-27
+
+### Fixed
+- **Pairing by address and Bonjour from launch:** Scintora now listens on all interfaces on its default port (47190, or the next free port) as soon as it starts, and advertises and looks for other Macs with Bonjour whenever finding Macs is on. Before, nothing listened and nothing was advertised until Pair a Mac was open or a Mac was already paired, so a manual IP address or .local name failed with Connection refused, and other Macs did not appear.
+- **Clear connection errors:** A refused, timed-out or unreachable address now shows what to check, instead of the raw network error.
+- **Addresses:** Manual entry accepts a host, host:port, a bracketed IPv6 address with or without a port, and a bare IPv6 address.
+- **Peer-to-peer:** Local connections allow peer-to-peer paths.
+- The listening port is shown on the Macs page and in Settings > Macs & Network.
+
+
 ## 1.1.1 — 2026-12-27
 
 ### Fixed

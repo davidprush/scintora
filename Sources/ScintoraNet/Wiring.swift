@@ -30,7 +30,7 @@ public final class RealWiring: Wiring, @unchecked Sendable {
     }
     private func parameters() -> NWParameters {
         let t = NWProtocolTCP.Options(); t.noDelay = true; t.connectionTimeout = 5; t.enableKeepalive = true; t.keepaliveIdle = 20
-        let p = NWParameters(tls: nil, tcp: t); p.includePeerToPeer = false; p.serviceClass = .responsiveData; if isAlone { p.requiredInterfaceType = .loopback }; return p
+        let p = NWParameters(tls: nil, tcp: t); p.includePeerToPeer = true; p.serviceClass = .responsiveData; if isAlone { p.requiredInterfaceType = .loopback }; return p
     }
     private static func note(_ a: Advert?) -> NWListener.Service? { a.map { NWListener.Service(name: $0.name, type: service, txtRecord: NWTXTRecord(["v": "1", "id": $0.id, "open": $0.isOpen ? "1" : "0"])) } }
     public func listen(_ port: UInt16?, _ advert: Advert?, accept: @escaping @Sendable (any Carrier) -> Void, open: @escaping @Sendable (UInt16?, String?) -> Void) {
@@ -41,7 +41,7 @@ public final class RealWiring: Wiring, @unchecked Sendable {
             l.service = Self.note(advert); l.newConnectionLimit = 32; l.newConnectionHandler = { [weak l] c in l?.newConnectionLimit = 32; accept(NWCarrier(c)) }
             l.stateUpdateHandler = { [weak self, weak l] s in guard let self, let l, self.listener === l else { return }
                 switch s { case .ready: open(l.port?.rawValue, nil)
-                case .failed(let e), .waiting(let e): l.stateUpdateHandler = nil; l.cancel(); self.listener = nil; if n != 0 { up(0) } else { self.asked = nil; open(nil, "\(e.localizedDescription)") }
+                case .failed(let e), .waiting(let e): l.stateUpdateHandler = nil; l.cancel(); self.listener = nil; if n != 0, n < 65535, n < port &+ 20 { up(n &+ 1) } else if n != 0 { up(0) } else { self.asked = nil; open(nil, "\(e.localizedDescription)") }
                 default: break } }
             listener = l; l.start(queue: queue)
         }

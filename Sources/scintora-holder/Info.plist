@@ -3,6 +3,6 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>app.scintora.holder</string>
 <key>CFBundleName</key><string>Scintora</string>
-<key>NSLocalNetworkUsageDescription</key><string>Scintora finds and connects to your other Macs to share terminal sessions with them. It starts only when you pair a Mac.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Scintora finds and connects to your other Macs to share terminal sessions with them. It listens so your other Macs can find this one and pair with it.</string>
 <key>NSBonjourServices</key><array><string>_scintora._tcp</string></array>
 </dict></plist>

@@ -46,9 +46,12 @@ public final class Hub: @unchecked Sendable {
 
     private func settle() {
         now = choices(); readAt = .now; let o = order; for t in trunks.values where t.order != o { t.order = o; t.choose() }
-        let open = desk != nil, on = open || !keyring.macs.isEmpty, a = on && now.discovers ? Advert(name: name, id: keyring.id, isOpen: open) : nil, p: UInt16? = on ? now.port : nil
+        // Listen on every launch, so another Mac can reach this one by address even before Pair a Mac is open.
+        // Bonjour advertises and looks around whenever finding Macs is on, and says whether pairing is open.
+        let open = desk != nil, want: UInt16 = now.port == 0 ? Self.usualPort : now.port
+        let a = now.discovers ? Advert(name: name, id: keyring.id, isOpen: open) : nil, p: UInt16? = want
         if wanted.0 != p || wanted.1 != a { wanted = (p, a); wiring.listen(p, a, accept: { [weak self] c in self?.admit(c) }) { [weak self] n, why in guard let self else { return }; self.port = n ?? 0; self.isOn = n != nil; self.problem = why; self.touch() } }
-        if browsing != (a != nil) { browsing = a != nil; wiring.browse(browsing) { [weak self] f, why in guard let self, f != self.found || why != self.trouble else { return }; let new = f.contains { x in !self.found.contains(where: { $0.service == x.service && $0.id == x.id }) }; self.found = f; self.trouble = why; if new { self.tries = [:] }; self.reach(); self.touch() } }
+        if browsing != now.discovers { browsing = now.discovers; wiring.browse(browsing) { [weak self] f, why in guard let self, f != self.found || why != self.trouble else { return }; let new = f.contains { x in !self.found.contains(where: { $0.service == x.service && $0.id == x.id }) }; self.found = f; self.trouble = why; if new { self.tries = [:] }; self.reach(); self.touch() } }
     }
     public func settingsChanged() { queue.async { [self] in settle(); reach(); touch() } }
 
@@ -146,7 +149,7 @@ public final class Hub: @unchecked Sendable {
     /// Both Macs may have dialed at once. The lead keeps one link of each kind.
     private func tidy(_ id: String, _ t: Trunk) { for k in LinkKind.allCases { let same = t.links.filter { $0.kind == k }.sorted { ($0.starts ? 0 : 1, -$0.id) < ($1.starts ? 0 : 1, -$1.id) }; for l in same.dropFirst() { l.close() } } }
     private func left(_ l: Link, _ why: String?) {
-        links[l.id] = nil; if l === desk?.link { fail(why ?? "The other Mac closed the connection.") }
+        links[l.id] = nil; if l === desk?.link { fail(Self.pairWords(why, name: desk?.shown.name ?? "")) }
         if let id = l.mac { let was = trunks[id]?.active === l; trunks[id]?.left(l); if l.begun { keyring.change(id) { $0.seen = .now }; tries[id + " " + l.port] = Try(next: .now + (leads(id) ? was ? 0.3 : 1 : 2)) } }
         touch(); hurry()
     }
@@ -185,7 +188,17 @@ public final class Hub: @unchecked Sendable {
         var h = s.trimmingCharacters(in: .whitespaces), p = usualPort; guard !h.isEmpty, h.count < 254, !h.contains(" "), !h.contains("/") else { return nil }
         if h.hasPrefix("[") { guard let e = h.firstIndex(of: "]") else { return nil }; let rest = h[h.index(after: e)...]; if rest.hasPrefix(":") { guard let n = UInt16(rest.dropFirst()), n > 0 else { return nil }; p = n } else if !rest.isEmpty { return nil }; h = String(h[h.index(after: h.startIndex)..<e]) }
         else if h.filter({ $0 == ":" }).count == 1 { let x = h.split(separator: ":", omittingEmptySubsequences: false); guard let n = UInt16(x[1]), n > 0, !x[0].isEmpty else { return nil }; h = String(x[0]); p = n }
+        else if h.contains(":") { h = h.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) }
         return h.isEmpty ? nil : .address(h, p)
+    }
+    /// Turns a raw network error into something a person can act on.
+    static func pairWords(_ why: String?, name: String) -> String {
+        let w = why ?? "", who = name.isEmpty ? "the other Mac" : "“\(name)”"
+        if w.localizedCaseInsensitiveContains("refused") || w.contains("error 61") { return "Nothing answered at \(who). Open Scintora on that Mac, check the address and the port it shows in Pair a Mac, and try again." }
+        if w.localizedCaseInsensitiveContains("timed out") || w.contains("error 60") { return "\(who) did not answer in time. Check that both Macs are on the same network and that the address is right." }
+        if w.localizedCaseInsensitiveContains("unreachable") || w.contains("error 65") || w.contains("error 51") { return "\(who) can't be reached from this Mac. Check the address and the network." }
+        if w.localizedCaseInsensitiveContains("nodename") || w.localizedCaseInsensitiveContains("hostname") || w.contains("error 8") { return "The name \(who) could not be found. Check the spelling, or type its IP address." }
+        return why ?? "The other Mac closed the connection."
     }
     private func fail(_ why: String) { guard let d = desk, d.shown.stage != .done else { return }; let l = d.link; d.link = nil; d.shown.stage = .failed; d.shown.code = ""; d.shown.words = why; l?.close(); touch() }
     private func say(_ l: Link, _ w: Word, _ d: Data = Data()) { l.send(.pair, Data([w.rawValue]) + d) }
