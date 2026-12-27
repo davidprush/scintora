@@ -188,8 +188,10 @@ you type it.
 **Encryption.** Everything between Macs is encrypted with keys that only the two Macs have (Noise XX with
 Curve25519, ChaCha20-Poly1305 and SHA-256). The six digits are fixed before either Mac can see them, so
 someone in between gets one guess in a million. This Mac's key and the list of paired Macs are in
-`~/Library/Application Support/Scintora/network`, in files only your account can read. No port is open until
-you pair a Mac.
+`~/Library/Application Support/Scintora/network`, in files only your account can read. Scintora listens on
+port 47190 (with Bonjour discovery when enabled) from launch so your Macs can find and pair with each other,
+while accepting a new pairing still requires **Pair a Mac** to be open on both Macs and confirmation of the
+matching 6-digit code.
 
 ## Suite Bridge
 
