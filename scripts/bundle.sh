@@ -36,6 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSLocalNetworkUsageDescription</key><string>Scintora finds and connects to your other Macs to share terminal sessions with them. It starts only when you pair a Mac.</string>
 <key>NSBonjourServices</key><array><string>_scintora._tcp</string></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.scintora.url</string><key>CFBundleURLSchemes</key><array><string>scintora</string></array></dict></array>
 <key>NSHumanReadableCopyright</key><string>MIT License. See Resources for the licences of the parts it includes.</string>
 </dict></plist>
 PLIST
@@ -48,3 +49,4 @@ if strings -a "$APP/Contents/MacOS/"* | grep -E '/Users/[A-Za-z]' >&2; then echo
 ln -s /Applications "$STAGE/disk/Applications"
 hdiutil create -quiet -volname "Scintora $VERSION" -srcfolder "$STAGE/disk" -fs HFS+ -format UDZO "$DMG"
 ( cd "$OUT" && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256" )
+

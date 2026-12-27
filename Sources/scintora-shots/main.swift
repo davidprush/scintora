@@ -169,7 +169,7 @@ for (i, c) in [ThemeChoice.dark, .light, .huddy, .slate].enumerated() {
     try take(n + "-ai-models") { let m = try model(c, .settings); m.section = .ai; return m }; try take(n + "-ai-models-lower", then: low) { let m = try model(c, .settings); m.section = .ai; return m }
     try take(n + "-macs") { try macs(c) }; try take(n + "-pair-digits") { try pairing(c) { $0.stage = .comparing; $0.name = "Desk Mac"; $0.code = "482913" } }
     try take(n + "-remote-terminal", then: typed(desk + "/far1")) { try macs(c, .terminal, "far") }
-    if c != .dark, c != .light { try take(n + "-settings-macs-network") { let m = try macs(c, .settings); m.section = .macs; return m } }
+    if c != .dark, c != .light { try take(n + "-settings-macs-network") { let m = try macs(c, .settings); m.section = .macs; return m }; try take(n + "-settings-advanced") { let m = try model(c, .settings); m.section = .advanced; return m } }
     if c == .dark || c == .light {
         try take(n + "-settings-macs-network-lower", then: low) { let m = try macs(c, .settings); m.section = .macs; return m }; try take(n + "-remote-beside-local") { try macs(c, .terminal, "both") }
         try take(n + "-pair-find") { try pairing(c) { $0.stage = .looking } }; try take(n + "-pair-done") { try pairing(c) { $0.stage = .done; $0.name = "Desk Mac" } }
@@ -185,3 +185,4 @@ for (i, c) in [ThemeChoice.dark, .light, .huddy, .slate].enumerated() {
     }
 }
 exit(0)
+

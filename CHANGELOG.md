@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0
+
+First complete standalone macOS Apple Silicon release.
+
+- **Suite Bridge (v1):** new `ScintoraBridge` module with `scintora://` URLs (`open`, `new`, `draft`, `settings`) and a private `0600` same-user Unix domain socket (`bridge/v1`). Companion apps can list read-only session metadata, focus or open sessions, or place commands into the prompt bar for review — never auto-executing. Managed live in **Settings › Advanced** and documented in `docs/SUITE_BRIDGE.md`.
+- **Headless `--self-check` CLI mode:** `Scintora --self-check` (and `--self-check --json`) verifies `libghostty-vt`, Metal `CellRenderer`, `ScintoraCore` settings round-trip, passive `ScintoraAI` runner discovery + `⌘Return` guardrail, `ScintoraNet` Noise XX + SAS + link order, and `ScintoraBridge` v1 in an isolated temporary workspace.
+- **Macs tab polish:** fixed bottom clipping of the **What happened** log card at standard window sizes.
+- Complete standalone MIT repository and third-party attribution (`LICENSE`, `NOTICE`, `LICENSES/`).
+
 ## 0.4.0
 
 The same sessions on all your Macs. Not a public release.
@@ -42,3 +51,4 @@ The foundation. Not a public release.
 - A window with Terminal, Macs and Settings, sessions that can be dragged into any order, and four themes.
 - A helper for each account keeps every session running while the app is closed, crashes or is updated.
 - Restart, Clear, Reset Display and Delete are separate. Restart and Delete name the running program and ask first.
+

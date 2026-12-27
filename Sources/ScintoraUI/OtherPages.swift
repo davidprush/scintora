@@ -34,17 +34,17 @@ struct MacsPage: View {
     @Environment(\.look) private var t
     private var order: [String] { let n = LinkOrder(model.settings.network.links).kinds.dropLast().map(\.title); return Array(n) }
     var body: some View {
-        ScrollView { VStack(alignment: .leading, spacing: 12) {
+        ScrollView { VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Chip("MACS · \(model.net.macs.count) PAIRED", t.accent); Chip("\(model.macs) CONNECTED", model.macs > 0 ? t.good : t.muted); if model.net.staysAwake { Chip("KEPT AWAKE ON POWER", t.cyan) }
                 Spacer(minLength: 8); Button("Network Settings") { model.page = .settings; model.section = .macs }.buttonStyle(Push()); Button("Pair a Mac…") { model.openPairing() }.buttonStyle(Push(strong: true)).help("Connect another Mac with six digits").disabled(!model.still && model.line == nil)
             }
             if let p = model.net.problem { Text(p).font(.system(size: 12)).foregroundStyle(Color(hex: t.warn)).textSelection(.enabled) }
             HStack(alignment: .top, spacing: 12) {
-                VStack(spacing: 12) { here; if model.net.macs.isEmpty { empty }; ForEach(half(0)) { card($0) } }.frame(maxWidth: .infinity, alignment: .top)
-                VStack(spacing: 12) { ForEach(half(1)) { card($0) }; if !model.net.log.isEmpty { log } }.frame(maxWidth: .infinity, alignment: .top)
+                VStack(spacing: 10) { here; if model.net.macs.isEmpty { empty }; ForEach(half(0)) { card($0) } }.frame(maxWidth: .infinity, alignment: .top)
+                VStack(spacing: 10) { ForEach(half(1)) { card($0) }; if !model.net.log.isEmpty { log } }.frame(maxWidth: .infinity, alignment: .top)
             }
-        }.frame(maxWidth: 1180).frame(maxWidth: .infinity) }
+        }.padding(.bottom, 16).frame(maxWidth: 1180).frame(maxWidth: .infinity) }
     }
     private func half(_ n: Int) -> [MacState] { model.net.macs.enumerated().filter { ($0.offset + 1) % 2 == n }.map(\.element) }
     private var here: some View {
@@ -77,7 +77,7 @@ struct MacsPage: View {
             Chip(t.native ? l.words(better).capitalized(first: true) : l.words(better), tone).frame(width: 118, alignment: .trailing)
         }.padding(.horizontal, 9).frame(height: 30).background(l.carries ? Color(hex: tone).opacity(t.dark ? 0.10 : 0.07) : .clear, in: shape).overlay(shape.strokeBorder(l.carries ? Color(hex: tone).opacity(0.4) : t.line, lineWidth: t.hair)).accessibilityElement(children: .combine)
     }
-    private var log: some View { Panel("What happened", "changes of link end nothing") { ForEach(Array(model.net.log.suffix(8).reversed().enumerated()), id: \.offset) { _, x in HStack(alignment: .firstTextBaseline, spacing: 10) { Text(x.at.formatted(date: .omitted, time: .standard)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color(hex: t.muted)).frame(width: 78, alignment: .leading); Text(model.name(of: x.mac)).fontWeight(.semibold).foregroundStyle(Color(hex: t.text2)).lineLimit(1); Text(x.words).foregroundStyle(Color(hex: t.text2)).fixedSize(horizontal: false, vertical: true); Spacer(minLength: 0) }.font(.system(size: 12)).padding(.vertical, 4) } } }
+    private var log: some View { Panel("What happened", "changes of link end nothing") { ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(Array(model.net.log.suffix(8).reversed().enumerated()), id: \.offset) { _, x in HStack(alignment: .firstTextBaseline, spacing: 10) { Text(x.at.formatted(date: .omitted, time: .standard)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color(hex: t.muted)).frame(width: 78, alignment: .leading); Text(model.name(of: x.mac)).fontWeight(.semibold).foregroundStyle(Color(hex: t.text2)).lineLimit(1); Text(x.words).foregroundStyle(Color(hex: t.text2)).fixedSize(horizontal: false, vertical: true); Spacer(minLength: 0) }.font(.system(size: 11.5)).padding(.vertical, 2.5) } } }.frame(maxHeight: 96).padding(.bottom, 8) } }
 }
 extension String { func capitalized(first: Bool) -> String { prefix(1).uppercased() + dropFirst().lowercased() } }
 struct AccessPick: View {
@@ -145,3 +145,4 @@ extension AppModel { /// Goes to a Mac's first session, or makes one there.
 extension OperatingSystemVersion { var words: String { "\(majorVersion).\(minorVersion)" + (patchVersion > 0 ? ".\(patchVersion)" : "") } }
 extension AppModel { var helperWords: String { switch helper { case .starting: "Starting"; case .loginItem: "Running as a login item"; case .direct: "Running until the Mac restarts"; case .failed(let s): s } } }
 extension TerminalFont { @MainActor static let automatic = TerminalFont().name }
+

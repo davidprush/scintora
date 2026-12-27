@@ -20,6 +20,7 @@ struct PromptBar: View {
                 // The field stays while a model writes, so that it keeps the keyboard, Escape and what Undo knows.
                 PromptField(model: model, p: p, tall: $tall).frame(height: tall).opacity(p.isAsking ? 0 : 1).alignmentGuide(.firstTextBaseline) { _ in 14 }.overlay(alignment: .topLeading) { if p.isAsking { Text(p.coming.isEmpty ? "Writing a command…" : p.coming).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color(hex: t.text2)).lineLimit(1).truncationMode(.head) } }.overlay(alignment: .leading) { if p.text.isEmpty, !p.isAsking { Text(hint).font(.system(size: 12.5)).foregroundStyle(Color(hex: t.muted)).lineLimit(1).allowsHitTesting(false).padding(.leading, 1).accessibilityHidden(true) } }
                 if let who = p.typist, !p.isAsking { Text("typed on \(who)").font(.system(size: 10.5, weight: .semibold)).lineLimit(1).foregroundStyle(Color(hex: t.dark ? 0x1c1c1e : 0xffffff)).padding(.horizontal, 7).padding(.vertical, 2).background(Color(hex: t.warn), in: RoundedRectangle(cornerRadius: t.native ? 5 : 2)) }
+                if let app = p.fromApp, p.typist == nil, !p.isAsking { Text("from \(app)").font(.system(size: 10.5, weight: .semibold)).lineLimit(1).foregroundStyle(Color(hex: t.dark ? 0x1c1c1e : 0xffffff)).padding(.horizontal, 7).padding(.vertical, 2).background(Color(hex: t.accent), in: RoundedRectangle(cornerRadius: t.native ? 5 : 2)) }
                 side
             }
             under
@@ -199,3 +200,4 @@ struct SuggestionList: View {
             .padding(.horizontal, 8).frame(height: SuggestionPanel.line).background(full ? Color(hex: t.primary) : on ? Color(hex: t.primary).opacity(0.18) : .clear, in: shape).contentShape(shape).onTapGesture { choose(s) }.accessibilityElement(children: .combine).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
+

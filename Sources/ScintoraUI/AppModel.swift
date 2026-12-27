@@ -3,6 +3,7 @@ import AppKit
 import Observation
 import SystemConfiguration
 import ScintoraAI
+import ScintoraBridge
 import ScintoraCore
 import ScintoraHolder
 import ScintoraNet
@@ -18,7 +19,7 @@ import ScintoraRender
     public var profileTab = ProfileTab.text
     public var sought = ""
     public var editing = "standard"
-    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.ai != oldValue.ai { modelsChanged(oldValue.ai) }; if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; if settings.network != oldValue.network { netChanged = true }; pass(from: oldValue) } } }
+    public var settings: ScintoraSettings { didSet { if settings != oldValue { saveSoon(); if settings.ai != oldValue.ai { modelsChanged(oldValue.ai) }; if settings.shortcuts != oldValue.shortcuts || settings.general.numberKeys != oldValue.general.numberKeys { keysChanged?() }; if settings.network != oldValue.network { netChanged = true }; if settings.bridge != oldValue.bridge { syncBridge() }; pass(from: oldValue) } } }
     public var book: SessionBook { didSet { if book != oldValue { saveSoon() } } }
     /// Which sessions are on screen, and how they share the window. Nil shows none.
     public var layout: Pane? { didSet { if layout != oldValue { saveSoon() } } }
@@ -69,6 +70,8 @@ import ScintoraRender
     @ObservationIgnored var editors = NSMapTable<NSString, PromptEditor>.strongToWeakObjects()
     @ObservationIgnored var terminals = NSMapTable<NSString, TerminalView>.strongToWeakObjects()
     @ObservationIgnored var keysChanged: (() -> Void)?
+    @ObservationIgnored var onBringToFront: (() -> Void)?
+    @ObservationIgnored var bridgeServer: BridgeServer?
     @ObservationIgnored private var mirrors: [String: SessionMirror] = [:]
     @ObservationIgnored private var watchers: [String: SessionMirror] = [:]
     @ObservationIgnored private var connecting: Set<String> = []
@@ -137,7 +140,7 @@ import ScintoraRender
     // MARK: Start
 
     public func begin() {
-        guard !still else { return }; helper = .starting; let p = places, b = bundled; lookForModels(); learnCommands()
+        guard !still else { return }; helper = .starting; let p = places, b = bundled; syncBridge(); lookForModels(); learnCommands()
         Task {
             do {
                 let (way, all) = try await Task.detached(priority: .userInitiated) { () -> (Bool, [SessionStatus]) in
@@ -156,11 +159,12 @@ import ScintoraRender
 
     // MARK: Sessions
 
-    public func new(command: [String] = [], isPrivate: Bool = false, group: String? = nil, split: Bool? = nil) {
+    public func new(command: [String] = [], isPrivate: Bool = false, group: String? = nil, split: Bool? = nil, folderOverride: String? = nil, profileOverride: String? = nil) {
         let into = group ?? book.chosen.flatMap { book.group(of: $0)?.id } ?? SessionBook.here, mac = book.groups.first { $0.id == into }.flatMap { $0.host == SessionBook.here ? nil : $0.host }
         if let mac, net.macs.first(where: { $0.id == mac })?.presence != .here { problem = "\(name(of: mac)) can't be reached just now."; return }
-        page = .terminal; let g = settings.general, p = g.sameProfile ? profile(of: book.chosen) : settings.profile(nil), here = chosen.flatMap { $0.folder.isEmpty ? nil : $0.folder }
-        let folder = switch p.folder { case .home: NSHomeDirectory(); case .previous: here ?? NSHomeDirectory(); case .custom: p.customFolder.isEmpty ? NSHomeDirectory() : (p.customFolder as NSString).expandingTildeInPath }
+        page = .terminal; let g = settings.general, picked = profileOverride.flatMap { q in settings.profiles.first { $0.id == q || $0.name.caseInsensitiveCompare(q) == .orderedSame } }, p = picked ?? (g.sameProfile ? profile(of: book.chosen) : settings.profile(nil)), here = chosen.flatMap { $0.folder.isEmpty ? nil : $0.folder }
+        let baseFolder = switch p.folder { case .home: NSHomeDirectory(); case .previous: here ?? NSHomeDirectory(); case .custom: p.customFolder.isEmpty ? NSHomeDirectory() : (p.customFolder as NSString).expandingTildeInPath }
+        let folder = folderOverride.map { ($0 as NSString).expandingTildeInPath } ?? baseFolder
         // A folder of this Mac means nothing on another one, unless the session beside it is there already.
         let there = mac == nil ? folder : p.folder == .previous && book.chosen.map { SessionBook.parts($0).mac == mac } == true ? here ?? "" : p.folder == .custom && !folder.hasPrefix(NSHomeDirectory()) ? folder : ""
         let s = SessionInfo(name: nextName(on: mac), command: command, folder: there, profile: p.id, start: start(for: p), isPrivate: isPrivate && mac == nil ? true : nil), size = terminal?.grid, at = places, by = book.chosen
@@ -317,3 +321,4 @@ private final class News: @unchecked Sendable {
     }
 }
 private final class Me: @unchecked Sendable { @MainActor weak var model: AppModel?; @MainActor init(_ m: AppModel) { model = m } }
+

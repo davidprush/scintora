@@ -11,7 +11,7 @@ import ScintoraHolder
     public static func run() -> Never { let a = NSApplication.shared, d = AppDelegate(); a.setActivationPolicy(.regular); a.delegate = d; withExtendedLifetime(d) { a.run() }; exit(0) }
 
     public func applicationDidFinishLaunching(_ n: Notification) {
-        NSApp.mainMenu = menus(); model.keysChanged = { [weak self] in guard let self else { return }; NSApp.mainMenu = self.menus() }
+        NSApp.mainMenu = menus(); model.keysChanged = { [weak self] in guard let self else { return }; NSApp.mainMenu = self.menus() }; model.onBringToFront = { [weak self] in self?.open() }
         model.macIsDark = isDark; looks = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { guard let self else { return }; self.model.macIsDark = self.isDark } }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.model.lookForModels() } }
         open(); model.begin()
@@ -22,7 +22,8 @@ import ScintoraHolder
     public func applicationSupportsSecureRestorableState(_ a: NSApplication) -> Bool { true }
     /// Nobody can compare digits without a window.
     public func windowWillClose(_ n: Notification) { if model.pairing { model.closePairing() } }
-    public func applicationWillTerminate(_ n: Notification) { model.saveNow(); model.stopModels() }
+    public func application(_ application: NSApplication, open urls: [URL]) { open(); for u in urls { _ = model.handle(url: u) } }
+    public func applicationWillTerminate(_ n: Notification) { model.stopBridge(); model.saveNow(); model.stopModels() }
     public func applicationDidBecomeActive(_ n: Notification) { model.cameToFront() }
     public func windowDidBecomeKey(_ n: Notification) { model.inFront = true }
     public func windowDidResignKey(_ n: Notification) { model.inFront = false }
@@ -71,3 +72,4 @@ enum Volume {
         return read(d, kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, UInt32(0)) == 1
     }
 }
+

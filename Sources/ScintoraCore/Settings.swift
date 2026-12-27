@@ -107,6 +107,11 @@ public struct AISettings: Codable, Equatable, Sendable {
     public init() {}
 }
 public struct NetworkSettings: Codable, Equatable, Sendable { public var links = ["thunderbolt", "ethernet", "wifi"], discovers = true, reconnects = true, staysAwake = false, asksFirst = false, port: UInt16 = 47190; public init() {} }
+public struct BridgeSettings: Codable, Equatable, Sendable {
+    /// Companion apps on this Mac may list sessions, focus one, or place a command in the prompt bar. Never auto-runs.
+    public var enabled = true, acceptsLinks = true, allowsDrafts = true
+    public init() {}
+}
 
 public struct ScintoraSettings: Codable, Equatable, Sendable {
     public static let current = 2
@@ -114,7 +119,7 @@ public struct ScintoraSettings: Codable, Equatable, Sendable {
     public var general = GeneralSettings(), profiles = [Profile()], defaultProfile = "standard", recovery = RecoverySettings()
     /// Only what differs from the usual keys. An empty key means none.
     public var shortcuts: [String: Shortcut] = [:]
-    public var ai = AISettings(), network = NetworkSettings()
+    public var ai = AISettings(), network = NetworkSettings(), bridge = BridgeSettings()
     public var book: SessionBook?, layout: Pane?
     public init() {}
 
@@ -189,3 +194,4 @@ public enum Private {
         guard rename(t.path, u.path) == 0 else { unlink(t.path); throw Failure(description: "\(u.lastPathComponent) could not be written.") }
     }
 }
+

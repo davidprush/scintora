@@ -4,7 +4,7 @@ A native terminal for Apple Silicon Macs whose sessions keep running when the ap
 
 Swift, SwiftUI and Metal. MIT licence. macOS 15 or later.
 
-> This is version 0.4.0, a test version. Sharing between Macs is tested with simulated cables on one Mac, not yet between two real ones.
+> Version **1.0.0**. Standalone MIT-licensed Apple Silicon macOS release.
 
 ## What it does
 
@@ -21,6 +21,7 @@ Swift, SwiftUI and Metal. MIT licence. macOS 15 or later.
 - **Standard terminal behaviour** from [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's own engine.
 - **Settings are in the app.** Profiles, text, window, tabs, shell, keyboard, shortcuts and more, applied as you change them. There is no config file to edit. Colours can be imported from Terminal, iTerm2 and Ghostty.
 - **Split panes and groups.** Drag sessions into any order, group them, and show several side by side.
+- **Suite Bridge (v1):** companion apps can inspect session status, focus or open terminals, or place a command in the prompt bar via `scintora://` URLs or a private `0600` local socket — never auto-executing. See [docs/SUITE_BRIDGE.md](docs/SUITE_BRIDGE.md).
 - **Four themes:** Dark, Light, HUDdy and HUDdy Slate, or follow the system. Dark and Light use the macOS materials, so what is behind the window shows softly through.
 
 ## Install
@@ -116,6 +117,7 @@ scripts/bundle.sh                # Scintora.app in a DMG, in dist/
 scripts/build_libghostty.sh      # only to rebuild the vendored engine from source
 scripts/update_gate.sh /tmp/gate # quitting, a crash and two updates with real DMGs
 scripts/check_private.sh         # nothing private in the files or history
+Scintora.app/Contents/MacOS/Scintora --self-check --json # headless verification
 ```
 
 | Module | Job |
@@ -127,7 +129,8 @@ scripts/check_private.sh         # nothing private in the files or history
 | ScintoraNet | Pairing, encryption, all links to other Macs and what happens when one stops. No windows |
 | CScintoraPTY | Starts a program that owns its terminal |
 | ScintoraHolder | Pseudo-terminals, the per-session process, its protocol, the login item, and what other Macs may do |
-| ScintoraUI | The window and the terminal view |
+| ScintoraBridge | Cross-app v1 Suite Bridge (`scintora://` URLs and private local JSON socket). No windows |
+| ScintoraUI | The window, themes, settings, self-check and the terminal view |
 
 ## Privacy
 
@@ -136,3 +139,4 @@ No account and no telemetry. Scintora talks to the model programs on your Mac, a
 ## Licence
 
 MIT. Included parts and their licences are listed in [NOTICE](NOTICE).
+

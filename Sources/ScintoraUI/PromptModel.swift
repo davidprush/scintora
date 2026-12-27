@@ -53,6 +53,8 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     @ObservationIgnored var clock: () -> Date = { .now }
     /// The Mac on which the line is being typed, when that is another one.
     public private(set) var typist: String?
+    /// Companion app that placed a command draft here (never auto-run).
+    public private(set) var fromApp: String?
     @ObservationIgnored private var hearing = false
     private var forced = false
     @ObservationIgnored private var hushed: Int?
@@ -82,7 +84,7 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     /// The view tells every change of the text or the caret here.
     public func edited(_ t: String, caret c: Int) {
         if t == text { if c != caret { caret = c; if !searching { looking?.cancel(); items = [] } }; return }
-        text = t; caret = c; refused = false; place = nil; if !hearing { typist = nil; desk?.drafted(self) }
+        text = t; caret = c; refused = false; place = nil; if !hearing { typist = nil; fromApp = nil; desk?.drafted(self) }
         if t.isEmpty { phase = .idle; forced = false; hushed = nil }; if case .failed = phase { phase = .idle }
         judge(); if searching { search() } else { look(asked: false) }
     }
@@ -90,6 +92,16 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
         let c = desk?.choices ?? AISettings(), i = desk?.index ?? CommandIndex(), marked = English.marked(text) != nil
         isEnglish = marked || (c.spotsPlainEnglish && said == nil && English.isLikely(text) { i.has($0) }); if said != nil, !marked { isEnglish = false; forced = false }
         let line = text.isEmpty ? desk?.waiting(in: id) ?? "" : text; risks = willAsk || line.isEmpty ? [] : Guard(strict: c.strict, aliases: i.aliases).check(line)
+    }
+    /// Places a command drafted by a companion app or scintora://draft link into the prompt bar. Never runs it.
+    public func placeFromApp(_ command: String, app: String?) {
+        guard !isAsking else { return }
+        let c = command.utf16.count
+        phase = .idle; forced = false; refused = false
+        if let w = write { w(command, c) }
+        if text != command || caret != c { edited(command, caret: c) }
+        shut()
+        fromApp = app?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? app : "another app"
     }
     /// The line as it is being typed in another window. Nothing is suggested here for it, and it can be typed on.
     package func hear(_ t: String, _ c: Int, from mac: String?) {
@@ -158,3 +170,4 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
         shut(); if i < 0 { let d = draft; set(d, d.utf16.count) } else { let l = m[i].line; phase = .idle; set(l, l.utf16.count); place = i }; shut(); return true
     }
 }
+

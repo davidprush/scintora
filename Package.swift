@@ -25,8 +25,10 @@ let package = Package(
         .target(name: "ScintoraNet", dependencies: ["ScintoraCore"]),
         // Finds local models and talks to them, tells English from commands, completes, and says what is risky. No windows, no Metal, no pseudo-terminals.
         .target(name: "ScintoraAI"),
+        // Cross-app v1 Suite Bridge: scintora:// URLs and private local JSON socket. Never auto-runs commands.
+        .target(name: "ScintoraBridge", dependencies: ["ScintoraCore"]),
         // The window, themes and the AppKit terminal view.
-        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraAI", "ScintoraEngine", "ScintoraRender", "ScintoraNet", "ScintoraHolder"]),
+        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraAI", "ScintoraEngine", "ScintoraRender", "ScintoraNet", "ScintoraHolder", "ScintoraBridge"]),
         .executableTarget(name: "ScintoraApp", dependencies: ["ScintoraUI"]),
         // Its Info.plist is part of the program, so that macOS can say why it asks for the local network.
         .executableTarget(name: "scintora-holder", dependencies: ["ScintoraCore", "ScintoraHolder"], exclude: ["Info.plist"], linkerSettings: [.unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", Context.packageDirectory + "/Sources/scintora-holder/Info.plist"])]),
@@ -40,7 +42,9 @@ let package = Package(
         .testTarget(name: "ScintoraHolderTests", dependencies: ["ScintoraHolder", "scintora-holder"]),
         .testTarget(name: "ScintoraNetTests", dependencies: ["ScintoraNet", "ScintoraHolder", "scintora-holder"]),
         .testTarget(name: "ScintoraAITests", dependencies: ["ScintoraAI"]),
-        .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraAI", "ScintoraEngine", "scintora-holder"]),
+        .testTarget(name: "ScintoraBridgeTests", dependencies: ["ScintoraBridge", "ScintoraCore"]),
+        .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraAI", "ScintoraEngine", "ScintoraBridge", "scintora-holder"]),
     ],
     swiftLanguageModes: [.v6]
 )
+

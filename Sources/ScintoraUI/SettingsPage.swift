@@ -17,7 +17,7 @@ struct Place: Identifiable { let words: String, also: String, section: SettingsS
         Place("Background opacity and blur", .profiles, .window, "transparent translucent image picture"), Place("Padding", .profiles, .window, "margin"), Place("Columns and rows", .profiles, .window, "size"), Place("Titles", .profiles, .tab, "tab name path folder activity"), Place("Startup command", .profiles, .shell), Place("Starting folder", .profiles, .shell, "working directory home"), Place("Environment", .profiles, .shell, "variables env"), Place("When the shell exits", .profiles, .shell, "close"), Place("Ask before ending", .profiles, .shell, "confirm"),
         Place("Option as Meta", .profiles, .keyboard, "alt esc"), Place("Keys that send text", .profiles, .keyboard, "escape map function"), Place("Copy on select", .profiles, .keyboard, "mouse clipboard"), Place("Mouse reporting", .profiles, .keyboard, "programs vim tmux"), Place("TERM type", .profiles, .advanced, "terminfo xterm"), Place("Delete sends Control-H", .profiles, .advanced), Place("Language variables", .profiles, .advanced, "locale lang"),
         Place("Dim other panes", .window, nil, "split"), Place("⌘1–9", .window, nil, "number"), Place("Login shell", .shell, nil, "zsh bash fish"), Place("Shortcuts", .keyboard, nil, "keys clear reset restart new session split tabs copy paste find"), Place("Bell", .bell, nil, "sound flash badge bounce alert"),
-        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio llama.cpp jan apple local runner discover address port key"), Place("Ask in plain English", .ai, nil, "prompt question english # command i trigger"), Place("Prompt bar", .ai, nil, "editor input suggestions autocomplete completion"), Place("Risky commands", .ai, nil, "guard sudo rm erase command return safety strict"), Place("Order to try", .macs, nil, "links between macs thunderbolt ethernet wi-fi fallback failover"), Place("Paired Macs", .macs, nil, "pair remove revoke access allow watch only six digits"), Place("Find Macs by themselves", .macs, nil, "bonjour discovery address"), Place("Reconnect by itself", .macs, nil, "sleep wake network"), Place("Keep this Mac awake on power", .macs, nil, "sleep"), Place("Ask before a Mac types here", .macs, nil, "permission first time"), Place("Port", .macs, nil, "network firewall number"), Place("Encryption", .macs, nil, "security key fingerprint noise curve25519"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Remove Scintora", .advanced, nil, "uninstall")]
+        Place("Scrollback limit", .restore, nil, "lines history"), Place("After the Mac restarts", .restore, nil, "reboot recovery btop top htop relaunch"), Place("Programs that may start again", .restore, nil, "allowlist safe"), Place("Helper", .restore, nil, "restart uninstall login item"), Place("Models", .ai, nil, "mlx ollama lm studio llama.cpp jan apple local runner discover address port key"), Place("Ask in plain English", .ai, nil, "prompt question english # command i trigger"), Place("Prompt bar", .ai, nil, "editor input suggestions autocomplete completion"), Place("Risky commands", .ai, nil, "guard sudo rm erase command return safety strict"), Place("Order to try", .macs, nil, "links between macs thunderbolt ethernet wi-fi fallback failover"), Place("Paired Macs", .macs, nil, "pair remove revoke access allow watch only six digits"), Place("Find Macs by themselves", .macs, nil, "bonjour discovery address"), Place("Reconnect by itself", .macs, nil, "sleep wake network"), Place("Keep this Mac awake on power", .macs, nil, "sleep"), Place("Ask before a Mac types here", .macs, nil, "permission first time"), Place("Port", .macs, nil, "network firewall number"), Place("Encryption", .macs, nil, "security key fingerprint noise curve25519"), Place("Check pasted text", .privacy, nil, "bracketed paste safety"), Place("Saved text", .privacy, nil, "private"), Place("Suite Bridge", .advanced, nil, "bridge url scheme socket companion apps ipc draft no auto run"), Place("Remove Scintora", .advanced, nil, "uninstall")]
     static func find(_ s: String) -> [Place] { let w = s.lowercased().split(separator: " "); return all.filter { p in let t = (p.words + " " + p.also + " " + p.section.rawValue).lowercased(); return w.allSatisfy { t.contains($0) } } }
 }
 struct SettingsSide: View {
@@ -41,7 +41,7 @@ struct SettingsStrip: View {
         let t = model.theme, p = model.edited, s = model.section
         HStack(spacing: 7) {
             Chip(s.rawValue.uppercased(), t.accent)
-            if s == .macs { Chip("ENCRYPTED", t.good) }
+            if s == .macs { Chip("ENCRYPTED", t.good) }; if s == .advanced { Chip("BRIDGE V1", t.accent); Chip("NO AUTO-RUN", t.good) }
             if s.usesProfile { Chip("PROFILE · " + p.name.uppercased(), t.good); if model.settings.defaultProfile == p.id { Chip("DEFAULT", t.cyan) } }
             Spacer(minLength: 8)
             if s == .profiles {
@@ -295,7 +295,19 @@ struct SettingsPage: View {
         }
         Panel("Network") { Words("Scintora speaks to the model programs on this Mac, and to another address only if you typed it in under AI & Models. It speaks to other Macs only after you paired them with six digits, always encrypted, and straight from Mac to Mac. It sends no usage figures and looks for no updates. The helper and the app talk through a private socket that only your account can use.") }
     }
-    @ViewBuilder private var advanced: some View { Panel("Terminal") { Row("Terminal type and input", "They belong to a profile.") { Button("Open Profiles → Advanced") { model.section = .profiles; model.profileTab = .advanced }.buttonStyle(Push()) } }; Panel("Scintora") { Row("Version") { Text(ScintoraVersion.number) }; uninstall } }
+    @ViewBuilder private var advanced: some View {
+        let br = $model.settings.bridge
+        Panel("Suite Bridge (v1)", "companion apps on this Mac, never auto-runs") {
+            Switch("Enable Suite Bridge", "Lets other apps on this Mac list session names, bring a session forward, or place a command in the prompt bar.", br.enabled)
+            Switch("Accept scintora:// links", "Open sessions, new terminals, settings, or prompt drafts from links.", br.acceptsLinks).disabled(!model.settings.bridge.enabled)
+            Switch("Allow apps to place commands in the prompt bar", "Commands wait in the prompt bar for your Return. Risky commands still require ⌘Return. Nothing ever runs automatically.", br.allowsDrafts).disabled(!model.settings.bridge.enabled)
+            Row("Contract", "Read-only session metadata (never terminal text or private sessions).") { Chip("bridge/v1", t.good) }
+            Row("URL scheme", "open, new, draft, settings") { Text("scintora://").font(.system(size: 12, design: .monospaced)).foregroundStyle(Color(hex: t.text2)) }
+            Row("Private local socket", "Readable only by your account (0600, same-user check).") { Text(model.settings.bridge.enabled ? "Library → Application Support → Scintora → run → bridge-v1.sock" : "Off").font(.system(size: 11.5)).foregroundStyle(Color(hex: t.text2)).lineLimit(1).truncationMode(.middle) }
+        }
+        Panel("Terminal") { Row("Terminal type and input", "They belong to a profile.") { Button("Open Profiles → Advanced") { model.section = .profiles; model.profileTab = .advanced }.buttonStyle(Push()) } }
+        Panel("Scintora") { Row("Version") { Text(ScintoraVersion.number) }; uninstall }
+    }
 
     // MARK: Files
 
@@ -321,3 +333,4 @@ struct PortEntry: View {
     var body: some View { Entry("47190", $text, mono: true, width: 78).focused($typing).onAppear { text = String(port) }.onChange(of: port) { text = String(port) }.onSubmit(take).onChange(of: typing) { if !typing { take() } }.accessibilityLabel("Port") }
     private func take() { if let n = UInt16(text.trimmingCharacters(in: .whitespaces)), n >= 1024 { port = n } else { text = String(port) } }
 }
+
