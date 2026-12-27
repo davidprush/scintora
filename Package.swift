@@ -1,0 +1,37 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+let package = Package(
+    name: "Scintora",
+    platforms: [.macOS(.v15)],
+    products: [
+        .executable(name: "Scintora", targets: ["ScintoraApp"]),
+        .executable(name: "scintora-holder", targets: ["scintora-holder"]),
+    ],
+    targets: [
+        // Ghostty's terminal library, built by scripts/build_libghostty.sh from pinned source.
+        .binaryTarget(name: "GhosttyVt", path: "Vendor/GhosttyVt.xcframework"),
+        // Sessions, Macs, themes, settings and the picture of a screen. No windows, network or AI.
+        .target(name: "ScintoraCore"),
+        // Terminal behaviour behind one protocol. No Metal and no SwiftUI.
+        .target(name: "ScintoraEngine", dependencies: ["ScintoraCore", "GhosttyVt"]),
+        // Glyph atlas and the instanced Metal cell renderer. Knows nothing of shells or network.
+        .target(name: "ScintoraRender", dependencies: ["ScintoraCore"]),
+        // Pseudo-terminals, the per-session holder, its protocol and the login item. No SwiftUI and no AI.
+        .target(name: "ScintoraHolder", dependencies: ["ScintoraCore", "ScintoraEngine"]),
+        // The window, themes and the AppKit terminal view.
+        .target(name: "ScintoraUI", dependencies: ["ScintoraCore", "ScintoraEngine", "ScintoraRender", "ScintoraHolder"]),
+        .executableTarget(name: "ScintoraApp", dependencies: ["ScintoraUI"]),
+        .executableTarget(name: "scintora-holder", dependencies: ["ScintoraCore", "ScintoraHolder"]),
+        // Drives the update gate from scripts. It is never put in the app.
+        .executableTarget(name: "scintora-gate", dependencies: ["ScintoraHolder"]),
+        // Makes the pictures and the icon from invented sessions. It is never put in the app either.
+        .executableTarget(name: "scintora-shots", dependencies: ["ScintoraUI"]),
+        .testTarget(name: "ScintoraCoreTests", dependencies: ["ScintoraCore"]),
+        .testTarget(name: "ScintoraEngineTests", dependencies: ["ScintoraEngine"]),
+        .testTarget(name: "ScintoraRenderTests", dependencies: ["ScintoraRender", "ScintoraEngine"]),
+        .testTarget(name: "ScintoraHolderTests", dependencies: ["ScintoraHolder", "scintora-holder"]),
+        .testTarget(name: "ScintoraUITests", dependencies: ["ScintoraUI", "ScintoraEngine"]),
+    ],
+    swiftLanguageModes: [.v6]
+)

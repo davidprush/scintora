@@ -1,0 +1,17 @@
+Scintora
+Copyright (c) 2026 David P. Rush. MIT License, see LICENSE.
+
+Scintora includes libghostty-vt 1.1.0, built without changes by scripts/build_libghostty.sh from
+https://github.com/ghostty-org/ghostty, tag vt-1.1.0, commit 58deb5fb92503433c9da25047f9e7932b0ef1a2c.
+Checksums of the built library are in Vendor/GhosttyVt.sha256. The library contains these parts:
+
+  Ghostty        MIT                           LICENSES/Ghostty.txt
+  Highway        Apache 2.0 or BSD 3-Clause    LICENSES/Highway-Apache-2.0.txt, LICENSES/Highway-BSD-3-Clause.txt
+  simdutf        Apache 2.0 or MIT             LICENSES/simdutf-Apache-2.0.txt, LICENSES/simdutf-MIT.txt
+  Wuffs          Apache 2.0 or MIT             LICENSES/Wuffs.txt, LICENSES/Wuffs-Apache-2.0.txt, LICENSES/Wuffs-MIT.txt
+  uucode         MIT                           LICENSES/uucode.txt; it contains a decoder by Bjoern Hoehrmann (MIT,
+                                               LICENSES/uucode-Bjoern-Hoehrmann.txt) and Unicode data (Unicode License V3,
+                                               LICENSES/uucode-Unicode.txt)
+  Zig runtime    MIT                           LICENSES/Zig.txt
+
+Scintora is not affiliated with or endorsed by the Ghostty project. No fonts and no AI models are included.

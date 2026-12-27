@@ -1,0 +1,3 @@
+import ScintoraUI
+
+AppDelegate.run()

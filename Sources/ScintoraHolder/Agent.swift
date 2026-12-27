@@ -1,0 +1,73 @@
+// The login item: it starts holders, knows which exist, and does nothing else. If it stops, every session goes on without it.
+import Foundation
+import ScintoraCore
+
+public final class Agent: @unchecked Sendable {
+    private let places: Places, launchd: Bool, identity: String
+    private let queue = DispatchQueue(label: "scintora.agent"), work = DispatchQueue(label: "scintora.agent.work", attributes: .concurrent)
+    private var listener: Listener?, wires: [Wire] = []
+    private let onStop: () -> Void
+    public init(places: Places, launchd: Bool, onStop: @escaping () -> Void) throws {
+        self.places = places; self.launchd = launchd; self.onStop = onStop; identity = Helper.identity(of: Helper.executable) ?? ""
+        try places.prepare(); signal(SIGCHLD, SIG_IGN)
+        listener = try Listener(places.agentSocket.path, queue) { [weak self] fd in self?.admit(fd) }
+        work.async { [weak self] in self?.tidy() }
+    }
+    private func admit(_ fd: Int32) {
+        let w = Wire(fd, queue); wires.append(w)
+        w.onClose = { [weak self, unowned w] in self?.wires.removeAll { $0 === w } }
+        w.onPacket = { [weak self, unowned w] k, d in
+            guard let self, k == .ask, let a = try? JSONDecoder().decode(AgentAsk.self, from: d) else { return }
+            let to = w; self.work.async { let r = self.answer(a); self.queue.async { to.send(.answer, json: r); if a.what == .stop { self.listener?.stop(); self.listener = nil; self.queue.asyncAfter(deadline: .now() + 0.1) { self.onStop() } } } }
+        }
+        w.start()
+    }
+    private func answer(_ a: AgentAsk) -> AgentAnswer {
+        var r = AgentAnswer(); r.pid = getpid(); r.helper = identity; r.launchd = launchd
+        do {
+            switch a.what {
+            case .hello, .stop: break
+            case .list: r.sessions = list()
+            case .open:
+                guard let s = a.session, SessionInfo.isID(s.id) else { throw HolderError("That session has no valid name.") }
+                if !FileManager.default.fileExists(atPath: places.record(s.id).path) { try Places.write(JSONEncoder().encode(Record(info: s, size: a.size)), to: places.record(s.id)) }
+                try startHolder(s.id); r.sessions = [try wait(s.id)]
+            case .remove:
+                guard let id = a.id, SessionInfo.isID(id) else { throw HolderError("That is not a session.") }
+                if let m = try? SessionMirror(id: id, places: places, app: "agent", view: false, onEvent: { _ in }) { m.end(); let until = Date.now + 4; while m.isAlive, .now < until { usleep(20_000) }; m.close() }
+                try? FileManager.default.removeItem(at: places.record(id)); unlink(places.socket(id).path)
+            case .rename:
+                guard let id = a.id, SessionInfo.isID(id), let n = a.name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty, n.count <= 80 else { throw HolderError("A name needs 1 to 80 letters.") }
+                var x = try JSONDecoder().decode(Record.self, from: Data(contentsOf: places.record(id))); x.info.name = n; try Places.write(JSONEncoder().encode(x), to: places.record(id))
+            }
+        } catch { r.problem = "\(error)" }
+        return r
+    }
+    private func records() -> [Record] {
+        let f = (try? FileManager.default.contentsOfDirectory(at: places.sessions, includingPropertiesForKeys: nil)) ?? []
+        return f.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasPrefix(".") }.compactMap { try? JSONDecoder().decode(Record.self, from: Data(contentsOf: $0)) }.sorted { ($0.info.created, $0.info.id) < ($1.info.created, $1.info.id) }
+    }
+    private func list() -> [SessionStatus] {
+        let r = records(), box = Box([Int: SessionStatus]())
+        DispatchQueue.concurrentPerform(iterations: r.count) { i in let s = (try? self.wait(r[i].info.id, for: 1)) ?? SessionStatus(info: r[i].info, state: .gone); box.change { $0[i] = s } }
+        return r.indices.compactMap { box.value[$0] }
+    }
+    private func wait(_ id: String, for limit: TimeInterval = 8) throws -> SessionStatus {
+        let until = Date.now + limit
+        repeat {
+            if let m = try? SessionMirror(id: id, places: places, app: "agent", view: false, onEvent: { _ in }) { defer { m.close() }; while .now < until { if let s = m.status { return s }; usleep(4_000) } }
+            else if limit <= 1 { break } else { usleep(20_000) }
+        } while .now < until
+        throw HolderError("The session did not start.")
+    }
+    private func startHolder(_ id: String) throws {
+        if (try? wait(id, for: 1)) != nil { return }
+        try Helper.spawn(["hold", id], places: places)
+    }
+    /// Removes copies of the helper that no session uses any more.
+    private func tidy() {
+        let used = Set(list().map(\.helper) + [identity])
+        for u in (try? FileManager.default.contentsOfDirectory(at: places.helpers, includingPropertiesForKeys: nil)) ?? [] where u.lastPathComponent.count == Helper.length && !used.contains(u.lastPathComponent) { try? FileManager.default.removeItem(at: u) }
+    }
+}
+final class Box<T>: @unchecked Sendable { private let l = NSLock(); private var v: T; init(_ v: T) { self.v = v }; var value: T { l.withLock { v } }; func change(_ f: (inout T) -> Void) { l.withLock { f(&v) } } }

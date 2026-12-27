@@ -1,0 +1,4 @@
+library: libghostty-vt 1.1.0
+source: https://github.com/ghostty-org/ghostty tag vt-1.1.0 commit 58deb5fb92503433c9da25047f9e7932b0ef1a2c
+compiler: Zig 0.17.0 sha256 b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+options: ReleaseFast, aarch64-macos.15.0, apple_m1
