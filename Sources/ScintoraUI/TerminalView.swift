@@ -32,12 +32,19 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
     private var typed: String?, marked = "", anchor: (column: Int, row: Int)?, step = SelectionStep.letter, scroller = ScrollAccumulator(), pressed = MouseMove.Button.none, blink: Timer?, phase = true, steady = true, textBlinks = false
     private var downPoint: NSPoint = .zero, didDrag = false
     private var contextBlock: CommandBlock?
+    /// Viewport row and whole-row delta of the scroll being applied, so the top edge can drop a wrapped fractional offset.
+    private var scrollOffsetBefore = 0, scrollRowDelta = 0
 
     public override init(font: TerminalFont, colors: TerminalColors, still: Bool = false, scale: CGFloat = 2) throws {
         try super.init(font: font, colors: colors, still: still, scale: scale)
         onDisplayLink = { [weak self] now in
             guard let self else { return false }
             let rowDelta = self.scroller.tick(now: now, cellHeight: self.renderer.cell.height)
+            // Keep a row delta recorded by the scroll event until pull settles the top edge.
+            if rowDelta != 0 || self.scrollRowDelta == 0 {
+                self.scrollOffsetBefore = self.frameNow.offset
+                self.scrollRowDelta = rowDelta
+            }
             if rowDelta != 0 {
                 _ = self.feed?.tryUse { $0.scroll(.by(rowDelta)) }
             }
@@ -63,6 +70,8 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
                 if f.selectedBlockID != nil { f.selectedBlockID = nil }
             } else {
                 self.scroller.clampAtBounds(offset: f.offset, rows: f.rows, total: f.total)
+                self.scroller.settleTopBoundary(previousOffset: self.scrollOffsetBefore, rowDelta: self.scrollRowDelta, offset: f.offset)
+                self.scrollRowDelta = 0
                 f.scrollOffset = Float(self.scroller.fractionalOffset)
                 if let sel = f.selectedBlockID, !f.blocks.contains(where: { $0.id == sel }) {
                     f.selectedBlockID = nil
@@ -133,10 +142,14 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
         switch t {
         case .up:
             let rows = scroller.animateJump(pixels: -Double(n) * ch, cellHeight: ch, duration: 0.14, reduceMotion: reduce, now: CACurrentMediaTime())
+            scrollOffsetBefore = frameNow.offset
+            scrollRowDelta = rows
             if rows != 0 { _ = feed?.use { $0.scroll(.by(rows)) } }
             frameNow.scrollOffset = Float(scroller.fractionalOffset)
         case .down:
             let rows = scroller.animateJump(pixels: Double(n) * ch, cellHeight: ch, duration: 0.14, reduceMotion: reduce, now: CACurrentMediaTime())
+            scrollOffsetBefore = frameNow.offset
+            scrollRowDelta = rows
             if rows != 0 { _ = feed?.use { $0.scroll(.by(rows)) } }
             frameNow.scrollOffset = Float(scroller.fractionalOffset)
         case .top:
@@ -169,6 +182,8 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
         if abs(deltaPx) > 0.5 {
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let rows = scroller.animateJump(pixels: deltaPx, cellHeight: ch, duration: 0.15, reduceMotion: reduce, now: CACurrentMediaTime())
+            scrollOffsetBefore = frameNow.offset
+            scrollRowDelta = rows
             if rows != 0 { _ = feed?.use { $0.scroll(.by(rows)) } }
             frameNow.scrollOffset = Float(scroller.fractionalOffset)
         }
@@ -322,6 +337,8 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
             }
             guard e.scrollingDeltaY != 0 else { return }
             let rowDelta = scroller.addTrackpad(deltaY: e.scrollingDeltaY, cellHeight: c.height)
+            scrollOffsetBefore = frameNow.offset
+            scrollRowDelta = rowDelta
             if rowDelta != 0 { _ = feed?.use { $0.scroll(.by(rowDelta)) } }
             frameNow.scrollOffset = Float(scroller.fractionalOffset)
             refresh()
@@ -329,6 +346,8 @@ public final class TerminalView: MetalCanvas, @preconcurrency NSTextInputClient 
             guard e.scrollingDeltaY != 0 else { return }
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let rowDelta = scroller.addWheel(deltaY: e.scrollingDeltaY, cellHeight: c.height, reduceMotion: reduce, now: CACurrentMediaTime())
+            scrollOffsetBefore = frameNow.offset
+            scrollRowDelta = rowDelta
             if rowDelta != 0 { _ = feed?.use { $0.scroll(.by(rowDelta)) } }
             frameNow.scrollOffset = Float(scroller.fractionalOffset)
             refresh()

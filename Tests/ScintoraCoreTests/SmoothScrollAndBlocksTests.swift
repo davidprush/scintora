@@ -72,4 +72,88 @@ import Testing
         #expect(AppCommand.previousBlock.usual == Shortcut("up", .command))
         #expect(AppCommand.nextBlock.usual == Shortcut("down", .command))
     }
+
+    @Test func topBoundaryTrackpadDoesNotOscillate() {
+        // Drive continuous upward trackpad deltas into the top boundary.
+        // Model the viewport the same way TerminalView does: whole-row deltas are
+        // clamped by the engine, then the fractional offset is settled.
+        let ch = 18.0
+        var acc = ScrollAccumulator()
+        var offset = 0
+        var positions: [Double] = []
+        let momentum: [Double] = [18, 16, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3.5, 3, 2.5, 2, 1.5, 1.2, 1, 0.8, 0.6, 0.4, 0.3, 0.2]
+        // Start a little below the top so the approach is included, with a sub-pixel remainder.
+        offset = 3
+        for dy in momentum + momentum {
+            let before = offset
+            let rowDelta = acc.addTrackpad(deltaY: dy, cellHeight: ch)
+            offset = max(0, offset + rowDelta)
+            acc.clampAtBounds(offset: offset, rows: 24, total: 201)
+            acc.settleTopBoundary(previousOffset: before, rowDelta: rowDelta, offset: offset)
+            positions.append(Double(offset) * ch + acc.fractionalOffset)
+        }
+        var reversals = 0
+        var lastSign = 0
+        for i in 1..<positions.count {
+            let d = positions[i] - positions[i - 1]
+            let sign = d > 0.001 ? 1 : (d < -0.001 ? -1 : 0)
+            if sign != 0 {
+                if lastSign != 0 && sign != lastSign { reversals += 1 }
+                lastSign = sign
+            }
+        }
+        #expect(reversals == 0)
+        #expect(positions.last == 0)
+        #expect(acc.fractionalOffset == 0)
+        // Once clamped, later upward samples stay put.
+        #expect(positions.suffix(10).allSatisfy { $0 == 0 })
+
+        // Scrolling back down from the clamped top must move smoothly, not stay stuck.
+        var down: [Double] = [Double(offset) * ch + acc.fractionalOffset]
+        for _ in 0..<6 {
+            let before = offset
+            let rowDelta = acc.addTrackpad(deltaY: -4, cellHeight: ch)
+            offset = max(0, offset + rowDelta)
+            acc.clampAtBounds(offset: offset, rows: 24, total: 201)
+            acc.settleTopBoundary(previousOffset: before, rowDelta: rowDelta, offset: offset)
+            down.append(Double(offset) * ch + acc.fractionalOffset)
+        }
+        for i in 1..<down.count {
+            #expect(abs((down[i] - down[i - 1]) - 4) < 0.001)
+        }
+    }
+
+    @Test func topBoundaryDiscreteWheelStaysClamped() {
+        let ch = 18.0
+        var acc = ScrollAccumulator()
+        var offset = 2
+        var now = 1.0
+        var positions: [Double] = []
+        for _ in 0..<6 {
+            _ = acc.addWheel(deltaY: 1, cellHeight: ch, reduceMotion: false, now: now)
+            for _ in 0..<18 {
+                now += 1.0 / 120.0
+                let before = offset
+                let rowDelta = acc.tick(now: now, cellHeight: ch)
+                offset = max(0, min(177, offset + rowDelta))
+                acc.clampAtBounds(offset: offset, rows: 24, total: 201)
+                acc.settleTopBoundary(previousOffset: before, rowDelta: rowDelta, offset: offset)
+                positions.append(Double(offset) * ch + acc.fractionalOffset)
+            }
+            now += 0.03
+        }
+        var reversals = 0
+        var lastSign = 0
+        for i in 1..<positions.count {
+            let d = positions[i] - positions[i - 1]
+            let sign = d > 0.001 ? 1 : (d < -0.001 ? -1 : 0)
+            if sign != 0 {
+                if lastSign != 0 && sign != lastSign { reversals += 1 }
+                lastSign = sign
+            }
+        }
+        #expect(reversals == 0)
+        #expect(offset == 0)
+        #expect(acc.fractionalOffset == 0)
+    }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 — 2026-12-28
+
+### Fixed
+- **Top-of-scrollback jitter:** Scrolling up to the top of the scrollback with a trackpad, including momentum, no longer makes the terminal text jitter. An upward scroll that crossed the top wrapped the leftover pixels into the fractional offset, and because the top clamp only cleared that leftover while a wheel ease was still running, each later upward sample walked the leftover back and wrapped again. The top edge now drops that wrapped leftover once, the same way the bottom edge already clamps, and keeps a real sub-pixel remainder when the viewport lands on the first row from below. Scrolling back down from the top stays smooth. Discrete mouse-wheel easing was already clamped at the top and is unchanged.
+
+
 ## 1.2.0 — 2026-12-28
 
 ### Added

@@ -153,6 +153,21 @@ public struct ScrollAccumulator: Equatable, Sendable {
         }
     }
 
+    /// Drops a fractional offset that wrapped past the top of the scrollback.
+    /// Scrolling up past row 0 makes the pixel accumulator wrap the leftover into [0, cellHeight),
+    /// which draws the viewport almost a full row away from the top. The engine ignores the
+    /// upward row delta, so later upward pixels walk that leftover back down and wrap again:
+    /// the text jitters until the gesture ends. The bottom edge already clears its fractional
+    /// offset in clampAtBounds. Call this after the viewport scroll, with the offset from
+    /// before that scroll and the whole-row delta that was requested.
+    /// A remainder produced by landing on row 0 from above (previousOffset + rowDelta == 0)
+    /// is a real sub-pixel position and is kept, as is any downward motion away from the top.
+    public mutating func settleTopBoundary(previousOffset: Int, rowDelta: Int, offset: Int) {
+        guard offset <= 0, rowDelta < 0, previousOffset + rowDelta < 0 else { return }
+        fractionalOffset = 0
+        if animRemaining < 0 { cancelAnimation() }
+    }
+
     /// Stops any active animation without resetting the current fractional offset.
     public mutating func cancelAnimation() {
         animRemaining = 0

@@ -81,8 +81,41 @@ import Testing
         let nonZeroFrames = pixelDeltas.filter { abs($0) > 0.01 }.count
         let uniqueDeltas = Set(pixelDeltas.map { ($0 * 10).rounded() / 10 }).sorted()
         print("BENCH_120 cellH=\(cellH) p50_ms=\(String(format: "%.3f", p50)) p95_ms=\(String(format: "%.3f", p95)) max_ms=\(String(format: "%.3f", maxT)) nonZeroFrames=\(nonZeroFrames)/120 uniquePixelDeltas=\(uniqueDeltas)")
+        print("BENCH_120_UP framesMoved=\(nonZeroFrames)/120 step=\(uniqueDeltas) p50_ms=\(String(format: "%.3f", p50)) p95_ms=\(String(format: "%.3f", p95))")
         #expect(nonZeroFrames == 120)
         #expect(uniqueDeltas == [3.5])
+
+        // Same 120-frame benchmark scrolling down from the top.
+        engine.scroll(.top)
+        acc = ScrollAccumulator()
+        frame.scrollOffset = 0
+        _ = engine.update(&frame)
+        timesMs.removeAll()
+        pixelDeltas.removeAll()
+        lastPos = Double(frame.offset) * cellH + Double(frame.scrollOffset)
+        for _ in 0..<120 {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let rowDelta = acc.addTrackpad(deltaY: -3.5, cellHeight: cellH)
+            if rowDelta != 0 { engine.scroll(.by(rowDelta)) }
+            frame.scrollOffset = Float(acc.fractionalOffset)
+            _ = engine.update(&frame)
+            acc.clampAtBounds(offset: frame.offset, rows: frame.rows, total: frame.total)
+            frame.scrollOffset = Float(acc.fractionalOffset)
+            _ = renderer.image(&frame, size: size, RenderStyle())
+            let dt = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            timesMs.append(dt)
+            let curPos = Double(frame.offset) * cellH + Double(frame.scrollOffset)
+            pixelDeltas.append(curPos - lastPos)
+            lastPos = curPos
+        }
+        let sortedDown = timesMs.sorted()
+        let p50Down = sortedDown[sortedDown.count / 2]
+        let p95Down = sortedDown[Int(Double(sortedDown.count) * 0.95)]
+        let movedDown = pixelDeltas.filter { abs($0) > 0.01 }.count
+        let uniqueDown = Set(pixelDeltas.map { ($0 * 10).rounded() / 10 }).sorted()
+        print("BENCH_120_DOWN framesMoved=\(movedDown)/120 step=\(uniqueDown) p50_ms=\(String(format: "%.3f", p50Down)) p95_ms=\(String(format: "%.3f", p95Down))")
+        #expect(movedDown == 120)
+        #expect(uniqueDown == [3.5])
     }
 
     @Test func subPixelClippingAndBlockSelectionSprites() throws {
