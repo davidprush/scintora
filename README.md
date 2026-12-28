@@ -1,44 +1,28 @@
 # Scintora
 
-A native terminal for Apple Silicon Macs whose sessions keep running when the app quits, crashes or is
-updated, and come back after the Mac restarts. It is written in Swift and SwiftUI, draws with a Metal glyph
-atlas, and parses VT/xterm output with Ghostty's MIT-licensed **libghostty-vt**. Plain-English requests are
-answered by a model **on your own Mac**, and paired Macs share live, mirrored sessions over encrypted links.
+> **Scintora is a native terminal for Apple Silicon Macs whose sessions keep running when the app quits, crashes or is updated and come back after a restart, with plain-English commands from a local AI model and live-mirrored sessions on paired Macs.**
+
+![Version](https://img.shields.io/github/v/release/davidprush/scintora?label=version)
+![Platform](https://img.shields.io/badge/macOS-15%2B%20Apple%20Silicon-000000)
+![Swift](https://img.shields.io/badge/Swift-6%20%7C%20SwiftUI-F05138)
+![License](https://img.shields.io/github/license/davidprush/scintora)
 
 ![Scintora in the Dark theme: the Sessions sidebar, a running build, and the plain-English prompt bar](docs/screenshots/scintora-dark.png)
 
-- **Sessions stay.** Each session lives in a small per-user helper (`scintora-holder`), so shells, builds and
-  monitors go on when the window closes. Open Scintora again and the same screen and scrollback are there.
-- **Local AI, never loaded behind your back.** Scintora finds MLX, Ollama, LM Studio, llama.cpp, Jan and
-  Apple's on-device model by reading lists and folders. It loads no model until you ask something.
-- **Your Macs, one set of sessions.** Pair two Macs with six digits and see and type in the same session on
-  both. Every link stays open, and traffic moves from Thunderbolt to Ethernet to Wi-Fi when a cable stops.
-- **Settings are in the app.** Every setting is a control in Settings, with the choices macOS Terminal.app
-  users expect. There is no text config file to edit.
-- **No account, no telemetry.** Nothing leaves your Mac except traffic to a model server you typed in
-  yourself and the encrypted links to Macs you paired.
+## At a Glance
 
----
+| Field | Value |
+| --- | --- |
+| Current Release | `v1.1.2` |
+| Platform | macOS 15+ (Apple Silicon / `arm64` only) |
+| Stack | Swift 6, SwiftUI, AppKit, Metal glyph atlas, libghostty-vt 1.1.0 (userland, no sudo) |
+| CLI Helper | `scintora-holder` (per-session helper that owns the pseudo-terminals); `Scintora --version` and `Scintora --self-check` |
+| Local Data | `~/Library/Application Support/Scintora/` |
+| License | MIT (see [LICENSE](LICENSE) and [NOTICE](NOTICE)) |
 
-## Contents
+## Why Scintora
 
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Keyboard shortcuts](#keyboard-shortcuts)
-- [Sessions that stay](#sessions-that-stay)
-- [Local AI and the prompt bar](#local-ai-and-the-prompt-bar)
-- [Networked Macs](#networked-macs)
-- [Suite Bridge](#suite-bridge)
-- [Requirements](#requirements)
-- [Install](#install)
-  - [Download the DMG](#download-the-dmg)
-  - [Build from source](#build-from-source)
-- [Architecture](#architecture)
-- [Testing](#testing)
-- [Privacy](#privacy)
-- [License and third-party attribution](#license-and-third-party-attribution)
-
----
+Scintora is for people who keep long builds, monitors and remote shells open and do not want to lose them when a terminal window closes or an app updates. A small per-user helper owns each session, a local model can turn plain English into a command you review before it runs, and paired Macs share the same live session over encrypted links. It is not a cloud service: there is no account, no telemetry, and no model is loaded until you ask something.
 
 ## Features
 
@@ -74,15 +58,77 @@ answered by a model **on your own Mac**, and paired Macs share live, mirrored se
 
 ## Screenshots
 
-| | |
+| Dark theme | Light theme |
 | --- | --- |
 | ![Dark theme](docs/screenshots/scintora-dark.png) | ![Light theme](docs/screenshots/scintora-light.png) |
-| ![Blurred glass translucency](docs/screenshots/scintora-blur-glass.png) | ![Expand Terminal focus mode](docs/screenshots/scintora-expand-terminal.png) |
-| ![A session mirrored live from another Mac](docs/screenshots/scintora-remote-mirror.png) | ![The Macs page with Thunderbolt, Ethernet and Wi-Fi links](docs/screenshots/scintora-macs.png) |
-| ![Settings: AI & Models finds local runners without loading a model](docs/screenshots/scintora-ai-models.png) | ![Settings: General, with the four themes](docs/screenshots/scintora-settings.png) |
-![Pair a Mac: nearby Macs and a typed address](docs/screenshots/scintora-pair.png)
+| **Blurred glass** | **Live mirror from another Mac** |
+| ![Blurred glass translucency](docs/screenshots/scintora-blur-glass.png) | ![A session mirrored live from another Mac](docs/screenshots/scintora-remote-mirror.png) |
+| **Macs and links** | **AI & Models settings** |
+| ![The Macs page with Thunderbolt, Ethernet and Wi-Fi links](docs/screenshots/scintora-macs.png) | ![Settings: AI & Models finds local runners without loading a model](docs/screenshots/scintora-ai-models.png) |
 
-## Keyboard shortcuts
+## Requirements & Installation
+
+- An Apple Silicon Mac (M1 or later).
+- macOS 15 or later.
+- To build from source: Xcode 26 or later with Swift 6.2. The vendored libghostty-vt library is included, so
+  Zig is needed only to rebuild it.
+
+### Download the DMG (Recommended)
+
+1. Download `Scintora-1.1.2.dmg` and `SHA256SUMS-1.1.2.txt` from the
+   [Releases](https://github.com/davidprush/scintora/releases) page.
+2. Check the download:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS-1.1.2.txt
+   ```
+
+3. Open the DMG and drag **Scintora** to **Applications**.
+4. Open it. The app is signed ad hoc and not notarized, so macOS stops it the first time. Open
+   **System Settings › Privacy & Security**, find Scintora and choose **Open Anyway**.
+
+To update, drag the new version over the old one. Sessions keep running.
+
+To remove it, choose **Settings › End All and Remove…** first. That ends every session, forgets paired Macs
+and takes the login item away. Then put the app in the Trash.
+
+### Build from Source
+
+```sh
+git clone https://github.com/davidprush/scintora.git
+cd scintora
+swift build -c release            # build
+swift test                        # every test
+scripts/bundle.sh                 # Scintora.app in a DMG, in dist/
+```
+
+Other scripts: `scripts/build_libghostty.sh` rebuilds the vendored engine from its pinned source,
+`scripts/update_gate.sh /tmp/gate` checks quitting, a crash and two updates with real DMGs, and
+`scripts/check_private.sh` checks that nothing private is in the files or the history.
+
+## Quick Start & Usage
+
+Check a packaged app without opening a window or touching your sessions:
+
+```sh
+/Applications/Scintora.app/Contents/MacOS/Scintora --version
+/Applications/Scintora.app/Contents/MacOS/Scintora --self-check
+```
+
+Expected output of `--version`:
+
+```text
+Scintora 1.1.2
+```
+
+`--self-check` (add `--json` for machine-readable output) checks the engine, the Metal renderer, settings, AI
+discovery, networking and the bridge in an isolated temporary folder.
+
+Then open Scintora, type a command in the prompt bar and press Return. To ask in plain English, press `⌘I`
+or start the line with `#`; the chosen local model writes a command into the prompt bar, and it runs only
+when you press Return.
+
+### Keyboard shortcuts
 
 | Key | What it does |
 | --- | --- |
@@ -106,7 +152,7 @@ answered by a model **on your own Mac**, and paired Macs share live, mirrored se
 
 Shortcuts can be changed in **Settings › Keyboard**.
 
-## Sessions that stay
+### Sessions that stay
 
 A login item for your account only, with no administrator password, starts one small helper process for each
 session. That process owns the shell and the screen. The app is a window onto it, so quitting, a crash or
@@ -132,7 +178,7 @@ by default.
   press Return.
 - The options of `top` can't be read, because macOS hides them. It starts again as plain `top`.
 
-## Local AI and the prompt bar
+### Local AI and the prompt bar
 
 Open **Settings › AI & Models**. Scintora looks for these and shows what it found:
 
@@ -159,7 +205,7 @@ screen only if you turn that on, and what looks like a password or a key is take
 The check for risky commands reads the line in the prompt bar. It can't see what a script does, and it does
 not watch what you type straight into a program.
 
-## Networked Macs
+### Networked Macs
 
 1. Open **Macs › Pair a Mac** on both Macs. Each finds the other with Bonjour. If it does not, type the
    address and port.
@@ -193,63 +239,14 @@ port 47190 (with Bonjour discovery when enabled) from launch so your Macs can fi
 while accepting a new pairing still requires **Pair a Mac** to be open on both Macs and confirmation of the
 matching 6-digit code.
 
-## Suite Bridge
+### Suite Bridge
 
 Companion apps can talk to Scintora through `scintora://` URLs (`open`, `new`, `draft`, `settings`) or a
 private `0600` Unix socket that speaks newline-delimited JSON (`bridge/v1`) and checks that the caller runs
 as the same user. A `draft` only places a command in the prompt bar for you to review. See
 [docs/SUITE_BRIDGE.md](docs/SUITE_BRIDGE.md).
 
-## Requirements
-
-- An Apple Silicon Mac (M1 or later).
-- macOS 15 or later.
-- To build from source: Xcode 26 or later with Swift 6.2. The vendored libghostty-vt library is included, so
-  Zig is needed only to rebuild it.
-
-## Install
-
-### Download the DMG
-
-1. Download `Scintora-1.1.2.dmg` and `SHA256SUMS-1.1.2.txt` from the
-   [Releases](https://github.com/davidprush/scintora/releases) page.
-2. Check the download:
-
-   ```sh
-   shasum -a 256 -c SHA256SUMS-1.1.2.txt
-   ```
-
-3. Open the DMG and drag **Scintora** to **Applications**.
-4. Open it. The app is signed ad hoc and not notarized, so macOS stops it the first time. Open
-   **System Settings › Privacy & Security**, find Scintora and choose **Open Anyway**.
-
-To update, drag the new version over the old one. Sessions keep running.
-
-To remove it, choose **Settings › End All and Remove…** first. That ends every session, forgets paired Macs
-and takes the login item away. Then put the app in the Trash.
-
-To check a packaged app without opening a window or touching your sessions:
-
-```sh
-/Applications/Scintora.app/Contents/MacOS/Scintora --version
-/Applications/Scintora.app/Contents/MacOS/Scintora --self-check
-```
-
-### Build from source
-
-```sh
-git clone https://github.com/davidprush/scintora.git
-cd scintora
-swift build -c release            # build
-swift test                        # every test
-scripts/bundle.sh                 # Scintora.app in a DMG, in dist/
-```
-
-Other scripts: `scripts/build_libghostty.sh` rebuilds the vendored engine from its pinned source,
-`scripts/update_gate.sh /tmp/gate` checks quitting, a crash and two updates with real DMGs, and
-`scripts/check_private.sh` checks that nothing private is in the files or the history.
-
-## Architecture
+## Architecture & Repository Layout
 
 Scintora is a modular SwiftPM package. Each module has one job, and only `ScintoraUI` draws windows.
 
@@ -270,21 +267,68 @@ Scintora is a modular SwiftPM package. Each module has one job, and only `Scinto
 Settings are stored as JSON written atomically in `~/Library/Application Support/Scintora`. Saves run on a
 background queue, and closing the window or quitting writes any pending change before the app exits.
 
-## Testing
+```text
+.
+├── README.md              This file
+├── CONTRIBUTING.md        How to propose changes
+├── GROK_CONTEXT.md        Orientation notes for AI coding agents
+├── CHANGELOG.md           Release history
+├── LICENSE, NOTICE        MIT license and third-party attribution
+├── LICENSES/              Full license texts of libghostty-vt and its components
+├── Package.swift          Swift package: modules, products and the vendored engine
+├── Sources/
+│   ├── ScintoraCore/      Sessions, themes, settings, layout state
+│   ├── ScintoraEngine/    Terminal behaviour backed by libghostty-vt
+│   ├── ScintoraRender/    Metal cells, glyph atlas, fonts
+│   ├── ScintoraAI/        Local model discovery, suggestions, risky-command check
+│   ├── ScintoraNet/       Pairing, encryption, links to other Macs
+│   ├── ScintoraHolder/    Pseudo-terminals, per-session helper, login item
+│   ├── ScintoraBridge/    Suite Bridge v1
+│   ├── ScintoraUI/        Window, themes, settings, self-check
+│   ├── CScintoraPTY/      Starts a program that owns its terminal
+│   ├── scintora-holder/   Helper executable that owns the sessions
+│   ├── scintora-gate/     Update and crash gate checks
+│   └── scintora-shots/    Screenshot capture tool
+├── Tests/                 Unit and integration tests per module
+├── Vendor/                libghostty-vt 1.1.0 XCFramework (Apple Silicon)
+├── docs/                  SUITE_BRIDGE.md and screenshots/
+└── scripts/               Bundle, engine rebuild, update gate and privacy checks
+```
+
+### Testing
 
 `swift test` runs the unit and integration tests for every module, including cold-start round trips that
 save settings to a temporary folder, start a new store from disk, and check that the layout comes back.
 `Scintora --self-check` (and `--self-check --json`) checks the engine, the Metal renderer, settings, AI
 discovery, networking and the bridge in an isolated temporary folder.
 
-## Privacy
+## Configuration
+
+- Every setting is a control in **Settings**. There is no text config file to edit. Settings are stored as
+  JSON in `~/Library/Application Support/Scintora`.
+- Session text is kept in `~/Library/Application Support/Scintora/sessions`, and this Mac's key and the list of
+  paired Macs are in `~/Library/Application Support/Scintora/network`, in files only your account can read.
+- The helper copies live in `~/Library/Application Support/Scintora/Helper`.
+- `SCINTORA_SUPPORT` points the helper at another support folder, which the tests use for isolation.
+
+### Privacy
 
 No account and no telemetry. Scintora talks to the model programs on your Mac, and to another address only
 if you typed it in. Keys for such servers are in the macOS keychain. When you pair Macs, they talk to each
 other directly, encrypted, with no server in between, and each shows its name on the local network. Nothing
 else uses the network.
 
-## License and third-party attribution
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for coding standards, test requirements, and privacy rules. Notes for AI coding agents are in [GROK_CONTEXT.md](GROK_CONTEXT.md).
+
+## Roadmap & Acknowledgments
+
+- **History:** see [CHANGELOG.md](CHANGELOG.md) for releases from 0.1.0 through 1.1.2.
+- **Suite Bridge:** see [docs/SUITE_BRIDGE.md](docs/SUITE_BRIDGE.md).
+- **Acknowledgments:** Scintora includes **libghostty-vt 1.1.0** from [Ghostty](https://github.com/ghostty-org/ghostty), built without changes, which also contains Highway, simdutf, Wuffs, uucode and the Zig runtime. Scintora is not affiliated with or endorsed by the Ghostty project. No fonts and no AI models are included.
+
+## License
 
 [MIT](LICENSE). Copyright (c) 2026 David P. Rush.
 
