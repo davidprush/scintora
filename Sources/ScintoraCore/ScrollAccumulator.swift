@@ -1,13 +1,28 @@
-// Smooth high-precision scroll delta accumulation, window chrome visibility state machine, and persisted window frame.
+// Smooth 120 Hz sub-pixel scroll accumulator, window chrome visibility state machine, and persisted window frame.
 import Foundation
 
-/// Accumulates fractional trackpad deltas and discrete wheel ticks into clean whole-line scroll steps.
-/// Immediately clears stale opposite-sign residuals on direction reversal so scrolling feels crisp.
+/// Continuous sub-pixel scroll engine supporting 1:1 trackpad + native momentum,
+/// ~120 ms cubic ease-out for discrete mouse-wheel notches and Page/Block jumps,
+/// and instant snapping when Reduce Motion is enabled.
 public struct ScrollAccumulator: Equatable, Sendable {
+    /// Legacy whole-line residual kept for backward-compatible `consume` callers.
     public private(set) var residual: Double = 0
+    /// Current fractional pixel offset in points, in `[0, cellHeight)`.
+    /// 0 means the top visible row is aligned cleanly to the viewport top edge.
+    public private(set) var fractionalOffset: Double = 0
+    /// Active ease-out animation state (used for discrete mouse wheel, Page Up/Down, and Jump-to-Block).
+    private var animRemaining: Double = 0
+    private var animTotal: Double = 0
+    private var animStart: Double = 0
+    private var animDuration: Double = 0.12
+    private var animApplied: Double = 0
+
+    /// True while a smooth wheel/page/jump animation is actively easing toward its target.
+    public var isAnimating: Bool { animRemaining != 0 }
+
     public init() {}
 
-    /// Consumes one scroll event's Y delta and returns the whole number of lines to scroll (positive = up, negative = down).
+    /// Legacy whole-line consumer (positive = up, negative = down).
     public mutating func consume(deltaY: Double, precise: Bool, cellHeight: Double) -> Int {
         guard deltaY.isFinite, deltaY != 0 else { return 0 }
         let step: Double
@@ -17,7 +32,6 @@ public struct ScrollAccumulator: Equatable, Sendable {
             let scaled = deltaY * 3.0
             step = abs(scaled) < 1.0 ? (deltaY > 0 ? 1.0 : -1.0) : scaled
         }
-        // Instant direction-reversal reset eliminates dead-zone lag when flipping scroll direction.
         if (residual > 0 && step < 0) || (residual < 0 && step > 0) {
             residual = 0
         }
@@ -27,9 +41,130 @@ public struct ScrollAccumulator: Equatable, Sendable {
         return lines
     }
 
-    /// Clears leftover fractional delta when a scroll or momentum gesture ends or cancels.
+    /// Applies a raw pixel scroll delta (negative = scroll UP toward older scrollback, positive = scroll DOWN toward bottom).
+    /// Returns the whole-row delta to pass directly to `engine.scroll(.by(rowDelta))`.
+    @discardableResult
+    public mutating func applyPixelDelta(_ deltaPixels: Double, cellHeight: Double) -> Int {
+        guard deltaPixels.isFinite, deltaPixels != 0 else { return 0 }
+        let ch = max(1.0, cellHeight)
+        fractionalOffset += deltaPixels
+        var rowDelta = 0
+        while fractionalOffset < 0 {
+            fractionalOffset += ch
+            rowDelta -= 1
+        }
+        while fractionalOffset >= ch {
+            fractionalOffset -= ch
+            rowDelta += 1
+        }
+        // Snap tiny floating-point dust near 0 cleanly.
+        if abs(fractionalOffset) < 0.001 || abs(fractionalOffset - ch) < 0.001 {
+            if fractionalOffset >= ch - 0.001 { rowDelta += 1 }
+            fractionalOffset = 0
+        }
+        return rowDelta
+    }
+
+    /// Consumes a high-precision trackpad / momentum event (1:1 finger tracking).
+    /// `deltaY > 0` scrolls UP toward history; `deltaY < 0` scrolls DOWN toward bottom.
+    /// Returns the whole-row delta for `engine.scroll(.by(rowDelta))`.
+    public mutating func addTrackpad(deltaY: Double, cellHeight: Double) -> Int {
+        guard deltaY.isFinite, deltaY != 0 else { return 0 }
+        cancelAnimation()
+        return applyPixelDelta(-deltaY, cellHeight: cellHeight)
+    }
+
+    /// Consumes a discrete mouse-wheel notch. Eases smoothly over ~120 ms unless `reduceMotion` is true.
+    /// Returns any immediate whole-row delta (non-zero when `reduceMotion` is true).
+    public mutating func addWheel(deltaY: Double, cellHeight: Double, reduceMotion: Bool, now: Double) -> Int {
+        guard deltaY.isFinite, deltaY != 0 else { return 0 }
+        let ch = max(1.0, cellHeight)
+        let scaled = deltaY * 3.0
+        let lines = abs(scaled) < 1.0 ? (deltaY > 0 ? 1.0 : -1.0) : scaled
+        let pixels = -lines * ch
+        return animate(pixels: pixels, duration: 0.12, reduceMotion: reduceMotion, now: now)
+    }
+
+    /// Starts or extends a smooth cubic ease-out scroll animation by `pixels` (negative = up, positive = down).
+    /// When `reduceMotion` is true, snaps immediately and returns the whole-row delta.
+    public mutating func animate(pixels: Double, duration: Double = 0.14, reduceMotion: Bool, now: Double) -> Int {
+        guard pixels.isFinite, pixels != 0 else { return 0 }
+        if reduceMotion {
+            cancelAnimation()
+            return applyPixelDelta(pixels, cellHeight: max(1.0, abs(pixels)))
+        }
+        // Flip immediately on direction reversal so scrolling feels crisp.
+        if (animRemaining > 0 && pixels < 0) || (animRemaining < 0 && pixels > 0) {
+            animRemaining = 0
+        }
+        animTotal = animRemaining + pixels
+        animRemaining = animTotal
+        animApplied = 0
+        animStart = now
+        animDuration = max(0.04, duration)
+        return 0
+    }
+
+    /// Snaps a jump by `pixels` immediately when Reduce Motion is enabled, or eases smoothly otherwise.
+    public mutating func animateJump(pixels: Double, cellHeight: Double, duration: Double = 0.14, reduceMotion: Bool, now: Double) -> Int {
+        guard pixels.isFinite, pixels != 0 else { return 0 }
+        if reduceMotion {
+            cancelAnimation()
+            return applyPixelDelta(pixels, cellHeight: cellHeight)
+        }
+        return animate(pixels: pixels, duration: duration, reduceMotion: false, now: now)
+    }
+
+    /// Advances any active ease-out animation to timestamp `now` (seconds).
+    /// Returns the whole-row delta for `engine.scroll(.by(rowDelta))`.
+    public mutating func tick(now: Double, cellHeight: Double) -> Int {
+        guard animRemaining != 0 else { return 0 }
+        let elapsed = max(0, now - animStart)
+        let t = min(1.0, elapsed / animDuration)
+        // Cubic ease-out: 1 - (1 - t)^3
+        let inv = 1.0 - t
+        let eased = 1.0 - inv * inv * inv
+        let targetApplied = animTotal * eased
+        let step = targetApplied - animApplied
+        animApplied = targetApplied
+        animRemaining = animTotal - animApplied
+        if t >= 1.0 || abs(animRemaining) < 0.05 {
+            let finalStep = step + animRemaining
+            cancelAnimation()
+            return applyPixelDelta(finalStep, cellHeight: cellHeight)
+        }
+        return applyPixelDelta(step, cellHeight: cellHeight)
+    }
+
+    /// Clamps fractional offset cleanly when the viewport hits the top or bottom of scrollback.
+    public mutating func clampAtBounds(offset: Int, rows: Int, total: Int) {
+        let maxOffset = max(0, total - rows)
+        if maxOffset == 0 {
+            fractionalOffset = 0
+            cancelAnimation()
+            return
+        }
+        if offset >= maxOffset {
+            fractionalOffset = 0
+            if animRemaining > 0 { cancelAnimation() }
+        } else if offset <= 0 && animRemaining < 0 {
+            fractionalOffset = 0
+            cancelAnimation()
+        }
+    }
+
+    /// Stops any active animation without resetting the current fractional offset.
+    public mutating func cancelAnimation() {
+        animRemaining = 0
+        animTotal = 0
+        animApplied = 0
+    }
+
+    /// Clears leftover fractional delta and animations (e.g. on resize, clear, or TUI transition).
     public mutating func reset() {
         residual = 0
+        fractionalOffset = 0
+        cancelAnimation()
     }
 }
 

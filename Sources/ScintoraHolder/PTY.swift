@@ -77,16 +77,28 @@ struct Launch {
         var shell = u.map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"; if let s = start?.shell, s.hasPrefix("/"), access(s, X_OK) == 0 { shell = s }; if access(shell, X_OK) != 0 { shell = "/bin/zsh" }
         let name = (shell as NSString).lastPathComponent
         path = shell
-        if command.isEmpty, let s = start, !s.line.isEmpty, !s.insideShell { arguments = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", s.line] }
-        else if command.isEmpty { arguments = ["-" + name] } else {
+        var args: [String]
+        if command.isEmpty, let s = start, !s.line.isEmpty, !s.insideShell { args = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", s.line] }
+        else if command.isEmpty { args = ["-" + name] } else {
             let words = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-            arguments = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", "exec " + words]
+            args = ["-" + name] + (["zsh", "bash", "fish"].contains(name) ? ["-i"] : []) + ["-c", "exec " + words]
         }
         var e = base.filter { !$0.key.hasPrefix("SCINTORA_") && !$0.key.hasPrefix("XPC_") && !["OLDPWD", "PWD", "SHLVL", "_", "TERM_SESSION_ID", "COLUMNS", "LINES", "NO_COLOR"].contains($0.key) }
         e["HOME"] = home; e["USER"] = user; e["LOGNAME"] = user; e["SHELL"] = shell; e["TERM"] = start?.term ?? "xterm-256color"; if e["TERM"] == "xterm-256color" { e["COLORTERM"] = "truecolor" } else { e["COLORTERM"] = nil }; e["TERM_PROGRAM"] = "Scintora"; e["TERM_PROGRAM_VERSION"] = ScintoraVersion.number
         if e["PATH"] == nil { e["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin" }
         if start?.setsLocale != false, e["LC_ALL"] == nil, e["LC_CTYPE"] == nil, e["LANG"] == nil { let l = Locale.current; e["LANG"] = "\(l.language.languageCode?.identifier ?? "en")_\(l.region?.identifier ?? "US").UTF-8" }
         for v in start?.environment ?? [] where v.isUsable { e[v.name] = v.value }
+        let wantsHook = (start?.shellIntegration ?? true) && base["SCINTORA_NO_SHELL_INTEGRATION"] != "1" && command.isEmpty && (start?.line.isEmpty != false)
+        if wantsHook {
+            if name == "zsh", let wrap = ShellIntegration.ensureZsh() {
+                if let orig = e["ZDOTDIR"], !orig.isEmpty { e["SCINTORA_USER_ZDOTDIR"] = orig }
+                e["SCINTORA_ZDOTDIR_WRAPPER"] = wrap
+                e["ZDOTDIR"] = wrap
+            } else if name == "bash", let rc = ShellIntegration.ensureBash() {
+                args = ["bash", "--rcfile", rc, "-i"]
+            }
+        }
+        arguments = args
         environment = e
     }
 }

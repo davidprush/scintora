@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 — 2026-12-28
+
+### Added
+- **Ultra-Smooth 120 Hz Sub-Pixel Scrolling:** Upgraded `ScrollAccumulator`, `ScreenFrame`, `GhosttyEngine`, `CellRenderer`, and `MetalCanvas` to scroll pixel-smoothly at up to 120 Hz on ProMotion displays. Trackpad gestures track 1:1 with native macOS momentum; discrete mouse-wheel notches, Page Up / Page Down, and Jump-to-Block ease smoothly over ~120 ms (snapping cleanly when macOS Reduce Motion is enabled). Sub-pixel rendering fetches 1 guard row above and 1 guard row below the visible viewport and clips cleanly to the padded viewport bounds in the Metal vertex/scissor stage. Alternate-screen and mouse-reporting TUI apps (`btop`, `vim`, `less`) keep their existing wheel behavior untouched.
+- **Discreet Warp-Style Command Blocks:** Enabled `libghostty-vt` OSC 133 semantic prompt tracking (`GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT`) with automatic opt-out zsh (`ZDOTDIR` wrapper) and bash (`--rcfile`) shell integration hooks that never modify user dotfiles (controllable in **Settings › Profiles › Advanced** or `SCINTORA_NO_SHELL_INTEGRATION=1`), plus a heuristic prompt fallback for SSH and legacy shells. Blocks persist across `scintora-holder` snapshots, app quits, and relaunches, and shift cleanly on scrollback trim.
+- **Theme-Token-Only Block Styling & Interaction:** Subtle 0.5 pt hairline separators appear strictly between completed blocks using the active theme's existing border token (zero changes to theming, colors, blur, transparency, or layout). Clicking a block selects it with a faint ~7% accent wash and 2 pt left accent bar; **Previous Block** (`⌘↑`) and **Next Block** (`⌘↓`) jump cleanly between blocks from the keyboard or View menu; right-clicking a block offers **Copy Command**, **Copy Output**, **Copy Full Block**, and **Select Block Text** (while continuing to pass right-clicks straight to mouse-reporting TUI apps).
+
+### Performance
+- **Lock-Free Render & Scroll Hot Path:** Replaced blocking `queue.sync` calls on `SessionMirror`'s terminal engine access with a lightweight `OSAllocatedUnfairLock` and non-blocking `tryUse` for the 120 Hz `CADisplayLink` render thread, keeping idle CPU near 0% by pausing the display link whenever no frame or scroll ease is active.
+
 ## 1.1.2 — 2026-12-27
 
 ### Fixed

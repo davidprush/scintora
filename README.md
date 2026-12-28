@@ -211,12 +211,12 @@ as the same user. A `draft` only places a command in the prompt bar for you to r
 
 ### Download the DMG
 
-1. Download `Scintora-1.1.2.dmg` and `SHA256SUMS-1.1.2.txt` from the
+1. Download `Scintora-1.2.0.dmg` and `SHA256SUMS-1.2.0.txt` from the
    [Releases](https://github.com/davidprush/scintora/releases) page.
 2. Check the download:
 
    ```sh
-   shasum -a 256 -c SHA256SUMS-1.1.2.txt
+   shasum -a 256 -c SHA256SUMS-1.2.0.txt
    ```
 
 3. Open the DMG and drag **Scintora** to **Applications**.

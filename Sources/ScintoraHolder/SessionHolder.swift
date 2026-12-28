@@ -27,7 +27,7 @@ public final class SessionHolder: @unchecked Sendable {
         self.places = places; info = r.info; size = r.size ?? GridSize(columns: 80, rows: 24); self.onLeave = onLeave
         let start = r.info.start ?? StartInfo(), lines = start.scrollback, before = Kept.read(id, places)
         helper = Helper.identity(of: Helper.executable) ?? ""
-        if before != nil, let d = try? Data(contentsOf: places.screen(id)), let e = try? GhosttyEngine(snapshot: d, scrollback: lines ?? .max) { engine = e } else { engine = try GhosttyEngine(columns: size.columns, rows: size.rows, scrollback: lines ?? .max) }
+        if before != nil, let d = try? Data(contentsOf: places.screen(id)), let e = try? GhosttyEngine(snapshot: d, scrollback: lines ?? .max) { if let b = before?.blocks, !b.isEmpty { e.restoreBlocks(b) }; engine = e } else { engine = try GhosttyEngine(columns: size.columns, rows: size.rows, scrollback: lines ?? .max) }
         engine.resize(columns: size.columns, rows: size.rows, cellWidth: size.cellWidth, cellHeight: size.cellHeight)
         engine.setCursor(start.cursor, blinks: start.cursorBlinks)
         engine.onReply = { [weak self] d in self?.pty?.write(d) }
@@ -86,7 +86,7 @@ public final class SessionHolder: @unchecked Sendable {
         var k = k; k.size = size; k.saved = .now
         do {
             if written != savedTo { let s = try engine.snapshot(); try Places.write(s, to: places.screen(info.id)); savedSize = s.count; savedTo = written }
-            try Places.write(JSONEncoder().encode(k), to: places.last(info.id)); kept = k
+            var k = k; k.blocks = engine.blocks.isEmpty ? nil : engine.blocks; try Places.write(JSONEncoder().encode(k), to: places.last(info.id)); kept = k
         } catch {} // a full disk must not end a session; the next round tries again
         savedAt = .now
     }
@@ -159,6 +159,7 @@ public final class SessionHolder: @unchecked Sendable {
         let at = Data(number: written)
         if g.hello?.engine == GhosttyEngine.library, let s = try? engine.snapshot() { g.wire.send(.screen, at, Data([0]), s) }
         else { g.wire.send(.screen, at, Data([1]), (try? JSONEncoder().encode(size)).map { Data(number: UInt64($0.count)) + $0 } ?? Data(), engine.replay()) }
+        if !engine.blocks.isEmpty { g.wire.send(.blocks, json: engine.blocks) }
     }
     private func resize(_ s: GridSize) {
         guard s != size else { return }; size = s

@@ -18,9 +18,9 @@ public struct SessionInfo: Codable, Equatable, Identifiable, Sendable {
 }
 /// How a session's shell is started, copied from its profile so that it starts the same way after the Mac restarts.
 public struct StartInfo: Codable, Equatable, Sendable {
-    public var shell = "", line = "", insideShell = true, environment: [EnvPair] = [], term = "xterm-256color", setsLocale = true, onExit = ExitChoice.keep, scrollback: Int? = 100_000, cursor = CursorChoice.block, cursorBlinks = false
+    public var shell = "", line = "", insideShell = true, environment: [EnvPair] = [], term = "xterm-256color", setsLocale = true, onExit = ExitChoice.keep, scrollback: Int? = 100_000, cursor = CursorChoice.block, cursorBlinks = false, shellIntegration: Bool? = nil
     public init() {}
-    public init(_ p: Profile, shell: String) { self.shell = shell; line = p.command.trimmingCharacters(in: .whitespacesAndNewlines); insideShell = p.insideShell; environment = p.environment.filter(\.isUsable); term = p.term; setsLocale = p.setsLocale; onExit = p.onExit; scrollback = p.scrollback; cursor = p.cursor; cursorBlinks = p.cursorBlinks }
+    public init(_ p: Profile, shell: String) { self.shell = shell; line = p.command.trimmingCharacters(in: .whitespacesAndNewlines); insideShell = p.insideShell; environment = p.environment.filter(\.isUsable); term = p.term; setsLocale = p.setsLocale; onExit = p.onExit; scrollback = p.scrollback; cursor = p.cursor; cursorBlinks = p.cursorBlinks; shellIntegration = p.usesShellIntegration }
 }
 public struct MacGroup: Codable, Equatable, Identifiable, Sendable {
     public var id: String, name: String, open: Bool, sessions: [String]

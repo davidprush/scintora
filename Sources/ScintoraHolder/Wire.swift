@@ -5,7 +5,7 @@ public enum Kind: UInt8, Sendable {
     // To a holder
     case hello = 1, keys, size, colors, restart, end, clear, resetDisplay, again, draft
     // From a holder
-    case welcome = 64, screen, output, status, refused, bell, resized, drafted
+    case welcome = 64, screen, output, status, refused, bell, resized, drafted, blocks
     // To and from the agent
     case ask = 128, answer
     // About other Macs: what the window wants, what it is told, and a stream to a session or the helper of another Mac

@@ -39,6 +39,17 @@ public struct ScreenFrame: Sendable {
     public var colors: TerminalColors
     /// Scrollback: all rows, the first one shown, and how many are shown.
     public var total = 0, offset = 0
+    /// Sub-pixel vertical scroll offset in points (`0 ..< cellHeight`). 0 when aligned to row boundaries.
+    public var scrollOffset: Float = 0
+    /// Guard rows above (row `offset - 1`) and below (row `offset + rows`) the visible viewport when `scrollOffset != 0`.
+    public var guardAbove: FrameRow?
+    public var guardBelow: FrameRow?
+    /// Discreet command blocks tracked for this terminal screen.
+    public var blocks: [CommandBlock] = []
+    /// ID of the currently clicked/selected command block, if any.
+    public var selectedBlockID: UInt64?
+    /// True when the terminal is currently displaying the alternate screen (e.g. vim, btop, less).
+    public var onAlternateScreen = false
     public init(colors: TerminalColors) { self.colors = colors }
-    public var scrolledBack: Bool { offset + rows < total }
+    public var scrolledBack: Bool { offset + rows < total || scrollOffset > 0 }
 }

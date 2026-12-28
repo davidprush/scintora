@@ -8,6 +8,8 @@ struct Kept: Codable, Equatable {
     var folder = "", ended: Int32?, size = GridSize(columns: 80, rows: 24)
     /// Counts are kept as well, so that a restored session is not mistaken for a new one.
     var saved = Date.now
+    /// Semantic and heuristic command block boundaries preserved across holder restarts.
+    var blocks: [CommandBlock]?
 
     static func read(_ id: String, _ p: Places) -> Kept? { (try? Data(contentsOf: p.last(id))).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) } }
     static func forget(_ id: String, _ p: Places) { unlink(p.last(id).path); unlink(p.screen(id).path) }

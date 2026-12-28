@@ -5,13 +5,15 @@ import ScintoraCore
 
 public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     public static let library = "libghostty-vt 1.1.0"
-    private final class Hooks { var reply: ((Data) -> Void)?, bell: (() -> Void)?, size = GhosttySizeReportSize() }
+    private final class Hooks { var reply: ((Data) -> Void)?, bell: (() -> Void)?, semanticPrompt: ((GhosttyTerminalSemanticPrompt) -> Void)?, size = GhosttySizeReportSize() }
     private var t: GhosttyTerminal
     private var state: GhosttyRenderState?, rowsAt: GhosttyRenderStateRowIterator?, cellsAt: GhosttyRenderStateRowCells?
     private var keys: GhosttyKeyEncoder?, key: GhosttyKeyEvent?, mice: GhosttyMouseEncoder?, mouse: GhosttyMouseEvent?
     private let hooks = Hooks()
     private var colors: TerminalColors
     private var fresh = true, search: GhosttySearch?, needle = ""
+    private var _blocks: [CommandBlock] = [], nextBlockID: UInt64 = 1
+    private var sawSemanticPrompt = false, scrollbackLimit: Int? = 100_000, lastHeuristicScanRow = -1
     public var look = EngineLook() { didSet { if look != oldValue { fresh = true } } }
     private static let keep = 1 << 20, version = Array("Scintora".utf8).withUnsafeBufferPointer { b in let p = UnsafeMutablePointer<UInt8>.allocate(capacity: b.count); p.initialize(from: b.baseAddress!, count: b.count); return UInt(bitPattern: p) }, versionLength = 8
 
@@ -56,7 +58,11 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, unsafeBitCast(reply, to: UnsafeRawPointer.self))
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_BELL, unsafeBitCast(bell, to: UnsafeRawPointer.self))
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, unsafeBitCast(size, to: UnsafeRawPointer.self))
+        let semantic: GhosttyTerminalSemanticPromptFn = { _, user, ev in guard let user, let ev else { return }; Unmanaged<Hooks>.fromOpaque(user).takeUnretainedValue().semanticPrompt?(ev.pointee) }
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_XTVERSION, unsafeBitCast(name, to: UnsafeRawPointer.self))
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, unsafeBitCast(semantic, to: UnsafeRawPointer.self))
+        scrollbackLimit = scrollback
+        hooks.semanticPrompt = { [weak self] ev in self?.handleSemanticPrompt(ev) }
         hooks.size.columns = UInt16(clamping: columns); hooks.size.rows = UInt16(clamping: rows)
         setColors(colors)
     }
@@ -79,13 +85,36 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     public var wantsMouse: Bool { number(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false) }
     public func mode(_ m: TerminalMode) -> Bool { var c = GhosttyTerminalModeConfig(mode: m.rawValue, value: false); return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_MODE, &c) == GHOSTTY_SUCCESS && c.value }
 
-    public func write(_ data: Data) { data.withUnsafeBytes { b in if b.count > 0 { ghostty_terminal_vt_write(t, b.bindMemory(to: UInt8.self).baseAddress, b.count) } } }
+    public func write(_ data: Data) {
+        let wasAlt = onAlternateScreen
+        let beforeSB = wasAlt ? 0 : scrollbackRows
+        let beforeY = wasAlt ? 0 : activeCursorRow
+        let lfCount = (!wasAlt && scrollbackLimit != nil) ? data.reduce(0) { $0 + ($1 == 0x0a ? 1 : 0) } : 0
+        data.withUnsafeBytes { b in if b.count > 0 { ghostty_terminal_vt_write(t, b.bindMemory(to: UInt8.self).baseAddress, b.count) } }
+        if !wasAlt && !onAlternateScreen {
+            let afterSB = scrollbackRows
+            if afterSB < beforeSB {
+                shiftBlocks(by: beforeSB - afterSB)
+            } else if lfCount > 0, let lim = scrollbackLimit, lim > 0, afterSB >= lim {
+                let pushed = max(0, lfCount - max(0, (rows - 1) - beforeY))
+                let growth = max(0, afterSB - beforeSB)
+                let trimmed = max(0, pushed - growth)
+                if trimmed > 0 { shiftBlocks(by: trimmed) }
+            }
+            if !sawSemanticPrompt, data.contains(0x0a) {
+                scanHeuristicPrompts()
+            } else if let last = _blocks.last, !last.isComplete, last.outputStartRow != nil {
+                let cur = scrollbackRows + activeCursorRow
+                if cur > last.endRow { _blocks[_blocks.count - 1].endRow = cur }
+            }
+        }
+    }
     public func resize(columns c: Int, rows r: Int, cellWidth: Int, cellHeight: Int) {
         let c = UInt16(clamping: max(1, c)), r = UInt16(clamping: max(1, r))
         hooks.size = GhosttySizeReportSize(rows: r, columns: c, cell_width: UInt32(max(0, cellWidth)), cell_height: UInt32(max(0, cellHeight)))
         ghostty_terminal_resize(t, c, r, UInt32(max(0, cellWidth)), UInt32(max(0, cellHeight))); fresh = true
     }
-    public func reset() { ghostty_terminal_reset(t); fresh = true }
+    public func reset() { ghostty_terminal_reset(t); _blocks.removeAll(); lastHeuristicScanRow = -1; fresh = true }
     public func setColors(_ c: TerminalColors) {
         colors = c; fresh = true
         func rgb(_ v: UInt32) -> GhosttyColorRgb { GhosttyColorRgb(r: UInt8(v >> 16 & 255), g: UInt8(v >> 8 & 255), b: UInt8(v & 255)) }
@@ -99,7 +128,14 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         var s = c == .bar ? GHOSTTY_CURSOR_STYLE_BAR : c == .underline ? GHOSTTY_CURSOR_STYLE_UNDERLINE : GHOSTTY_CURSOR_STYLE_BLOCK, b = blinks
         ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &s); ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &b)
     }
-    public func limitScrollback(_ lines: Int?) { var n = lines.map { max(0, $0) } ?? Int.max; ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &n) }
+    public func limitScrollback(_ lines: Int?) {
+        let beforeSB = scrollbackRows
+        scrollbackLimit = lines
+        var n = lines.map { max(0, $0) } ?? Int.max
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &n)
+        let afterSB = scrollbackRows
+        if afterSB < beforeSB { shiftBlocks(by: beforeSB - afterSB) }
+    }
 
     // MARK: Find
 
@@ -144,7 +180,21 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         let next = cur.visible && cur.viewport_has_value ? FrameCursor(column: x, row: y, shape: shape, blinks: cur.blinking, wide: y < h && x < f.lines[y].cells.count && f.lines[y].cells[x].width == 2) : nil
         if next != f.cursor { f.cursor = next; changed = true }
         let bar = number(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar())
-        if f.total != Int(bar.total) || f.offset != Int(bar.offset) { f.total = Int(bar.total); f.offset = Int(bar.offset); changed = true }
+        let total = Int(bar.total), offset = Int(bar.offset)
+        if f.total != total || f.offset != offset { f.total = total; f.offset = offset; changed = true }
+        let alt = onAlternateScreen
+        if f.onAlternateScreen != alt { f.onAlternateScreen = alt; changed = true }
+        if !alt && f.scrollOffset > 0 {
+            let above = offset > 0 ? readScreenRow(offset - 1, w, text, back, c) : nil
+            let below = offset + h < total ? readScreenRow(offset + h, w, text, back, c) : nil
+            if f.guardAbove != above { f.guardAbove = above; changed = true }
+            if f.guardBelow != below { f.guardBelow = below; changed = true }
+        } else {
+            if f.guardAbove != nil { f.guardAbove = nil; changed = true }
+            if f.guardBelow != nil { f.guardBelow = nil; changed = true }
+        }
+        let nextBlocks = alt ? [] : _blocks
+        if f.blocks != nextBlocks { f.blocks = nextBlocks; changed = true }
         return changed
     }
     private func readRow(_ row: inout FrameRow, _ w: Int, _ text: UInt32, _ back: UInt32, _ c: GhosttyRenderStateColors) {
@@ -186,7 +236,7 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     }
     public func scroll(_ to: ScrollTo) {
         var s = GhosttyTerminalScrollViewport()
-        switch to { case .top: s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP; case .bottom: s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM; case .by(let n): s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA; s.value.delta = n }
+        switch to { case .top: s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP; case .bottom: s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM; case .by(let n): s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA; s.value.delta = n; case .row(let r): s.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW; s.value.row = max(0, r) }
         ghostty_terminal_scroll_viewport(t, s)
     }
 
@@ -281,4 +331,227 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         return Data(bytes: p, count: n)
     }
     public func replay() -> Data { format(GHOSTTY_FORMATTER_FORMAT_VT, nil, extras: 0xFFF) }
+
+    // MARK: Command Blocks & Guard Rows
+
+    public var blocks: [CommandBlock] { _blocks }
+
+    public func restoreBlocks(_ blocks: [CommandBlock]) {
+        _blocks = blocks
+        nextBlockID = (blocks.map(\.id).max() ?? 0) + 1
+        if blocks.contains(where: { $0.source == .semantic }) { sawSemanticPrompt = true }
+        fresh = true
+    }
+
+    private var activeCursorRow: Int {
+        Int(number(GHOSTTY_TERMINAL_DATA_CURSOR_Y, UInt16(0)))
+    }
+
+    private func shiftBlocks(by trimmed: Int) {
+        guard trimmed > 0 else { return }
+        _blocks = _blocks.compactMap { $0.shifted(by: trimmed) }
+        lastHeuristicScanRow = max(-1, lastHeuristicScanRow - trimmed)
+    }
+
+    private func handleSemanticPrompt(_ ev: GhosttyTerminalSemanticPrompt) {
+        guard !onAlternateScreen else { return }
+        if !sawSemanticPrompt {
+            sawSemanticPrompt = true
+            _blocks.removeAll(where: { $0.source == .heuristic })
+        }
+        let absRow = scrollbackRows + activeCursorRow
+        switch ev.kind {
+        case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
+            guard ev.prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY else { return }
+            if let last = _blocks.last, !last.isComplete {
+                if last.outputStartRow == nil && last.promptStartRow == absRow {
+                    return
+                }
+                _blocks[_blocks.count - 1].endRow = max(last.promptStartRow, absRow - 1)
+                _blocks[_blocks.count - 1].isComplete = true
+            }
+            let id = nextBlockID; nextBlockID += 1
+            _blocks.append(CommandBlock(id: id, promptStartRow: absRow, commandStartRow: absRow, outputStartRow: nil, endRow: absRow, exitCode: nil, commandText: nil, isComplete: false, source: .semantic))
+        case GHOSTTY_SEMANTIC_PROMPT_INPUT_START:
+            if !_blocks.isEmpty {
+                _blocks[_blocks.count - 1].commandStartRow = absRow
+                _blocks[_blocks.count - 1].endRow = max(_blocks[_blocks.count - 1].endRow, absRow)
+            }
+        case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+            let cmd: String? = (ev.command.ptr != nil && ev.command.len > 0)
+                ? String(decoding: UnsafeBufferPointer(start: ev.command.ptr!, count: ev.command.len), as: UTF8.self)
+                : nil
+            if !_blocks.isEmpty {
+                let idx = _blocks.count - 1
+                _blocks[idx].outputStartRow = absRow
+                _blocks[idx].endRow = max(_blocks[idx].endRow, absRow)
+                if let cmd, !cmd.isEmpty { _blocks[idx].commandText = cmd }
+            }
+        case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END:
+            if !_blocks.isEmpty {
+                let idx = _blocks.count - 1
+                let b = _blocks[idx]
+                let end = absRow > b.promptStartRow ? absRow - 1 : absRow
+                _blocks[idx].endRow = max(b.promptStartRow, end)
+                _blocks[idx].exitCode = ev.has_exit_code ? ev.exit_code : nil
+                _blocks[idx].isComplete = true
+            }
+        default:
+            break
+        }
+        if _blocks.count > 2000 { _blocks.removeFirst(_blocks.count - 2000) }
+    }
+
+    private func scanHeuristicPrompts() {
+        let curAbs = scrollbackRows + activeCursorRow
+        let start = max(0, max(lastHeuristicScanRow + 1, curAbs - 32))
+        guard start <= curAbs else { return }
+        for r in start...curAbs {
+            let line = plainText(fromRow: r, toRow: r).trimmingCharacters(in: .newlines)
+            if let parsed = Self.parseHeuristicPrompt(line) {
+                if let last = _blocks.last, !last.isComplete, last.promptStartRow < r {
+                    _blocks[_blocks.count - 1].endRow = max(last.promptStartRow, r - 1)
+                    _blocks[_blocks.count - 1].isComplete = true
+                }
+                if !parsed.command.isEmpty {
+                    let id = nextBlockID; nextBlockID += 1
+                    _blocks.append(CommandBlock(id: id, promptStartRow: r, commandStartRow: r, outputStartRow: r + 1, endRow: curAbs, exitCode: nil, commandText: parsed.command, isComplete: false, source: .heuristic))
+                }
+            } else if let last = _blocks.last, !last.isComplete {
+                _blocks[_blocks.count - 1].endRow = max(last.endRow, r)
+            }
+        }
+        lastHeuristicScanRow = max(lastHeuristicScanRow, curAbs - 1)
+        if _blocks.count > 2000 { _blocks.removeFirst(_blocks.count - 2000) }
+    }
+
+    /// Detects common shell prompts (zsh/bash/p10k/SSH) for legacy/remote shells without OSC 133.
+    public static func parseHeuristicPrompt(_ line: String) -> (prompt: String, command: String)? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        for sigil in [" % ", " $ ", " # ", " ❯ ", " ➜ "] {
+            if let range = trimmed.range(of: sigil) {
+                let prefix = String(trimmed[..<range.lowerBound])
+                guard !prefix.isEmpty, prefix.count <= 80 else { continue }
+                let looksLikePrompt = prefix.contains("@") || prefix.contains("~") || prefix.contains("/") || prefix.hasPrefix("[") || sigil == " ❯ " || sigil == " ➜ "
+                guard looksLikePrompt else { continue }
+                let cmd = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                return (prefix + sigil, cmd)
+            }
+        }
+        for tail in [" %", " $", " #", " ❯"] {
+            if trimmed.hasSuffix(tail) {
+                let prefix = String(trimmed.dropLast(tail.count))
+                guard !prefix.isEmpty, prefix.count <= 80 else { continue }
+                if prefix.contains("@") || prefix.contains("~") || prefix.contains("/") || prefix.hasPrefix("[") || tail == " ❯" {
+                    return (trimmed, "")
+                }
+            }
+        }
+        return nil
+    }
+
+    public func block(atViewportRow row: Int) -> CommandBlock? {
+        guard !onAlternateScreen, row >= 0, row < rows else { return nil }
+        let bar = number(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar())
+        let absRow = Int(bar.offset) + row
+        return _blocks.last { $0.contains(absoluteRow: absRow) }
+    }
+
+    private func screenPoint(column: Int, row: Int) -> GhosttyGridRef? {
+        var g = GhosttyGridRef(), v = GhosttyPoint(); v.tag = GHOSTTY_POINT_TAG_SCREEN
+        v.value.coordinate = GhosttyPointCoordinate(x: UInt16(clamping: min(max(0, column), max(0, columns - 1))), y: UInt32(clamping: max(0, row)))
+        return ghostty_terminal_grid_ref(t, v, &g) == GHOSTTY_SUCCESS ? g : nil
+    }
+
+    private func plainText(fromRow startRow: Int, toRow endRow: Int) -> String {
+        guard startRow <= endRow, columns > 0,
+              let a = screenPoint(column: 0, row: startRow),
+              let b = screenPoint(column: columns - 1, row: endRow) else { return "" }
+        var sel = GhosttySelection(start: a, end: b, rectangle: false)
+        return String(decoding: format(GHOSTTY_FORMATTER_FORMAT_PLAIN, &sel, extras: 0), as: UTF8.self)
+    }
+
+    public func blockText(_ block: CommandBlock, part: BlockCopyPart) -> String {
+        switch part {
+        case .command:
+            if let cmd = block.commandText, !cmd.isEmpty { return cmd }
+            let endCmd = block.outputStartRow.map { max(block.commandStartRow, $0 - 1) } ?? block.endRow
+            let raw = plainText(fromRow: block.commandStartRow, toRow: endCmd).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parsed = Self.parseHeuristicPrompt(raw), !parsed.command.isEmpty { return parsed.command }
+            return raw
+        case .output:
+            guard let outStart = block.outputStartRow, outStart <= block.endRow else { return "" }
+            return plainText(fromRow: outStart, toRow: block.endRow).trimmingCharacters(in: .newlines)
+        case .full:
+            return plainText(fromRow: block.promptStartRow, toRow: block.endRow).trimmingCharacters(in: .newlines)
+        }
+    }
+
+    public func selectBlock(_ block: CommandBlock) {
+        guard columns > 0,
+              let a = screenPoint(column: 0, row: block.promptStartRow),
+              let b = screenPoint(column: columns - 1, row: block.endRow) else { return }
+        var sel = GhosttySelection(start: a, end: b, rectangle: false)
+        ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SELECTION, &sel)
+        fresh = true
+    }
+
+    private func paletteHex(_ idx: Int, _ c: GhosttyRenderStateColors) -> UInt32 {
+        withUnsafeBytes(of: c.palette) { Self.hex($0.bindMemory(to: GhosttyColorRgb.self)[min(255, max(0, idx))]) }
+    }
+
+    private func readScreenRow(_ absRow: Int, _ w: Int, _ text: UInt32, _ back: UInt32, _ c: GhosttyRenderStateColors) -> FrameRow {
+        var row = FrameRow()
+        row.cells.reserveCapacity(w)
+        for x in 0..<w {
+            var cell = FrameCell(); cell.ink = text; cell.ground = back
+            if let ref = screenPoint(column: x, row: absRow) {
+                var r = ref, raw = GhosttyCell(), wide = GHOSTTY_CELL_WIDE_NARROW, tag = GHOSTTY_CELL_CONTENT_CODEPOINT, styled = false, code = UInt32(0)
+                if ghostty_grid_ref_cell(&r, &raw) == GHOSTTY_SUCCESS {
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide)
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag)
+                    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_STYLING, &styled)
+                    cell.width = wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : wide == GHOSTTY_CELL_WIDE_SPACER_TAIL ? 0 : 1
+                    if tag == GHOSTTY_CELL_CONTENT_CODEPOINT || tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME {
+                        ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &code); cell.scalar = code
+                    }
+                    if tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME {
+                        var points = [UInt32](repeating: 0, count: 32), n = 0
+                        if ghostty_grid_ref_graphemes(&r, &points, points.count, &n) == GHOSTTY_SUCCESS, n > 1 {
+                            var s = String.UnicodeScalarView(); for v in points.prefix(min(n, points.count)) { if let u = Unicode.Scalar(v) { s.append(u) } }
+                            if s.count > 1 { cell.cluster = String(s) }
+                        }
+                    }
+                    if styled {
+                        var st = GhosttyStyle()
+                        if ghostty_grid_ref_style(&r, &st) == GHOSTTY_SUCCESS {
+                            let g = st.flags, bold = g & 1 != 0, bgTag = UInt32(st.bg_color.tag), fgTag = UInt32(st.fg_color.tag)
+                            if look.ansiColors {
+                                switch bgTag {
+                                case UInt32(GHOSTTY_STYLE_COLOR_RGB.rawValue): cell.ground = Self.hex(st.bg_color.value.rgb); cell.marks.insert(.ground)
+                                case UInt32(GHOSTTY_STYLE_COLOR_PALETTE.rawValue): cell.ground = paletteHex(Int(st.bg_color.value.palette), c); cell.marks.insert(.ground)
+                                default: break
+                                }
+                                switch fgTag {
+                                case UInt32(GHOSTTY_STYLE_COLOR_RGB.rawValue): cell.ink = Self.hex(st.fg_color.value.rgb)
+                                case UInt32(GHOSTTY_STYLE_COLOR_PALETTE.rawValue): cell.ink = paletteHex(Int(st.fg_color.value.palette), c)
+                                default: break
+                                }
+                            }
+                            if bold, fgTag == UInt32(GHOSTTY_STYLE_COLOR_NONE.rawValue), let v = colors.bold { cell.ink = v }
+                            if bold, look.brightBold, look.ansiColors, fgTag == UInt32(GHOSTTY_STYLE_COLOR_PALETTE.rawValue), st.fg_color.value.palette < 8 { cell.ink = paletteHex(Int(st.fg_color.value.palette) + 8, c) }
+                            if g & 1 != 0 { cell.marks.insert(.bold) }; if g & 2 != 0 { cell.marks.insert(.italic) }; if g & 4 != 0 { cell.marks.insert(.faint) }; if g & 8 != 0 { cell.marks.insert(.blink) }
+                            if g & 32 != 0 { cell.marks.insert(.hidden) }; if g & 64 != 0 { cell.marks.insert(.strike) }; if g & 128 != 0 { cell.marks.insert(.overline) }
+                            cell.underline = Underline(rawValue: UInt8(g >> 8 & 7)) ?? .single
+                            if g & 16 != 0 { swap(&cell.ink, &cell.ground); cell.marks.insert(.ground) }
+                            cell.lineInk = switch UInt32(st.underline_color.tag) { case UInt32(GHOSTTY_STYLE_COLOR_RGB.rawValue): Self.hex(st.underline_color.value.rgb); case UInt32(GHOSTTY_STYLE_COLOR_PALETTE.rawValue): paletteHex(Int(st.underline_color.value.palette), c); default: cell.ink }
+                        }
+                    }
+                }
+            }
+            row.cells.append(cell)
+        }
+        return row
+    }
 }

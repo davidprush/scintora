@@ -13,6 +13,10 @@ public struct RenderStyle: Equatable, Sendable {
     public var opacity = 1.0
     /// Text that stands out less from its background becomes black or white. Up to 3 this is only done on coloured places.
     public var contrast = 3.0
+    /// Existing theme tokens forwarded for discreet command-block hairlines and selection wash (no new palette tokens).
+    public var blockBorder: UInt32 = 0xffffff
+    public var blockBorderAlpha: Double = 0.08
+    public var blockAccent: UInt32 = 0x22d3ee
     public init(padding: CGFloat = 8, focused: Bool = true, cursorShown: Bool = true, ligatures: Bool = true) { self.padding = padding; self.focused = focused; self.cursorShown = cursorShown; self.ligatures = ligatures }
 }
 public struct RenderFailure: Error, CustomStringConvertible { public let description: String }
@@ -24,8 +28,9 @@ public final class CellRenderer: @unchecked Sendable {
     using namespace metal;
     struct Sprite { float2 place, size, from, span; uint colour, kind; };
     struct Point { float4 at [[position]]; float2 uv; float4 colour [[flat]]; uint kind [[flat]]; };
-    vertex Point cellVertex(uint v [[vertex_id]], uint i [[instance_id]], const device Sprite *all [[buffer(0)]], constant float2 &screen [[buffer(1)]]) {
-        Sprite s = all[i]; float2 c = float2(v & 1, v >> 1), p = (s.place + c * s.size) / screen * 2 - 1;
+    vertex Point cellVertex(uint v [[vertex_id]], uint i [[instance_id]], const device Sprite *all [[buffer(0)]], constant float2 &screen [[buffer(1)]], constant float &scrollY [[buffer(2)]]) {
+        Sprite s = all[i]; float2 c = float2(v & 1, v >> 1), pos = s.place + c * s.size; pos.y -= scrollY;
+        float2 p = pos / screen * 2 - 1;
         Point o; o.at = float4(p.x, -p.y, 0, 1); o.uv = s.from + c * s.span; o.colour = unpack_unorm4x8_to_float(s.colour); o.kind = s.kind; return o;
     }
     fragment float4 cellFragment(Point p [[stage_in]], texture2d<float> mask [[texture(0)]], texture2d<float> colour [[texture(1)]]) {
@@ -51,7 +56,8 @@ public final class CellRenderer: @unchecked Sendable {
         guard let d = device ?? MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(), let a = GlyphAtlas(d, font: font, scale: scale) else { throw RenderFailure(description: "Metal is not available on this Mac.") }
         self.device = d; commands = q; atlas = a
         let l = try d.makeLibrary(source: Self.shader, options: nil), p = MTLRenderPipelineDescriptor(); p.vertexFunction = l.makeFunction(name: "cellVertex"); p.fragmentFunction = l.makeFunction(name: "cellFragment")
-        let c = p.colorAttachments[0]!; c.pixelFormat = .bgra8Unorm; c.isBlendingEnabled = true; c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one; c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        let o = p.colorAttachments[0]!; o.pixelFormat = .bgra8Unorm; o.isBlendingEnabled = true
+        o.rgbBlendOperation = .add; o.alphaBlendOperation = .add; o.sourceRGBBlendFactor = .one; o.destinationRGBBlendFactor = .oneMinusSourceAlpha; o.sourceAlphaBlendFactor = .one; o.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pipeline = try d.makeRenderPipelineState(descriptor: p)
     }
     public func use(font: TerminalFont, scale: CGFloat) { if let a = GlyphAtlas(device, font: font, scale: scale) { atlas = a; rows = []; last = nil } }
@@ -70,19 +76,78 @@ public final class CellRenderer: @unchecked Sendable {
     }
     @discardableResult private func encode(_ f: inout ScreenFrame, _ target: any MTLTexture, _ s: RenderStyle, _ finish: (any MTLCommandBuffer) -> Void) -> (any MTLCommandBuffer)? {
         build(f, s); f.changed.removeAll(keepingCapacity: true)
-        let n = rows.reduce(0) { $0 + $1.count }; spritesDrawn = n
+        let scrollY = f.scrollOffset > 0 ? f.scrollOffset * Float(scale) : 0
+        let guardTop: [Sprite] = (scrollY > 0 && f.guardAbove != nil) ? rowSprites(f.guardAbove!, y: -1, f: f, s: s) : []
+        let guardBot: [Sprite] = (scrollY > 0 && f.guardBelow != nil) ? rowSprites(f.guardBelow!, y: f.rows, f: f, s: s) : []
+        let (blockUnder, blockOver) = blockSprites(f, targetWidth: target.width, s)
+        let n = blockUnder.count + guardTop.count + rows.reduce(0) { $0 + $1.count } + guardBot.count + blockOver.count
+        spritesDrawn = n
         free.wait(); turn = (turn + 1) % 3; let bytes = max(1, n) * MemoryLayout<Sprite>.stride
         if (buffers[turn]?.length ?? 0) < bytes { buffers[turn] = device.makeBuffer(length: bytes * 3 / 2, options: .storageModeShared) }
         let pass = MTLRenderPassDescriptor(), (r, g, b) = Shade.parts(f.colors.back); pass.colorAttachments[0].texture = target; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store; pass.colorAttachments[0].clearColor = MTLClearColor(red: r * s.opacity, green: g * s.opacity, blue: b * s.opacity, alpha: s.opacity)
         guard let buffer = buffers[turn], let c = commands.makeCommandBuffer(), let e = c.makeRenderCommandEncoder(descriptor: pass) else { free.signal(); return nil }
-        var at = buffer.contents().assumingMemoryBound(to: Sprite.self); for r in rows { r.withUnsafeBufferPointer { if let p = $0.baseAddress { at.update(from: p, count: $0.count); at += $0.count } } }
+        var at = buffer.contents().assumingMemoryBound(to: Sprite.self)
+        func append(_ list: [Sprite]) {
+            guard !list.isEmpty else { return }
+            list.withUnsafeBufferPointer { if let p = $0.baseAddress { at.update(from: p, count: $0.count); at += $0.count } }
+        }
+        append(blockUnder)
+        append(guardTop)
+        for r in rows { append(r) }
+        append(guardBot)
+        append(blockOver)
         if n > 0 {
-            var screen = SIMD2<Float>(Float(target.width), Float(target.height)); e.setRenderPipelineState(pipeline); e.setVertexBuffer(buffer, offset: 0, index: 0); e.setVertexBytes(&screen, length: 8, index: 1)
+            if scrollY > 0 {
+                let padPx = min(target.width / 2, min(target.height / 2, max(0, Int((s.padding * scale).rounded()))))
+                let scH = max(1, target.height - 2 * padPx)
+                e.setScissorRect(MTLScissorRect(x: 0, y: padPx, width: target.width, height: scH))
+            }
+            var screen = SIMD2<Float>(Float(target.width), Float(target.height))
+            var sy = scrollY
+            e.setRenderPipelineState(pipeline); e.setVertexBuffer(buffer, offset: 0, index: 0); e.setVertexBytes(&screen, length: 8, index: 1); e.setVertexBytes(&sy, length: 4, index: 2)
             e.setFragmentTexture(atlas.textures.0, index: 0); e.setFragmentTexture(atlas.textures.1, index: 1); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: n)
         }
         e.endEncoding(); finish(c); let free = free; c.addCompletedHandler { _ in free.signal() }; c.commit(); return c
     }
     deinit { for _ in 0..<3 { free.wait() }; for _ in 0..<3 { free.signal() } } // the GPU is done with the buffers first
+
+    // MARK: Command Blocks
+
+    private func blockSprites(_ f: ScreenFrame, targetWidth: Int, _ s: RenderStyle) -> (under: [Sprite], over: [Sprite]) {
+        guard !f.onAlternateScreen, !f.blocks.isEmpty else { return ([], []) }
+        let cw = Float(atlas.width), ch = Float(atlas.height), pad = Float((s.padding * scale).rounded())
+        let fullW = max(Float(f.columns) * cw, Float(targetWidth) - 2 * pad)
+        func box(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ c: UInt32, _ a: Double) -> Sprite {
+            Sprite(place: [x, y], size: [w, h], from: .zero, span: .zero, colour: Self.pack(c, a), kind: 0)
+        }
+        var under: [Sprite] = [], over: [Sprite] = []
+        // Subtle hairline separators strictly between real command blocks (never on a single/fresh prompt).
+        if f.blocks.count >= 2 {
+            let lineH = max(1, Float((0.5 * scale).rounded()))
+            let lineAlpha = min(0.28, max(0.05, s.blockBorderAlpha * 0.75))
+            let firstRow = f.blocks[0].promptStartRow
+            for blk in f.blocks where blk.promptStartRow > firstRow {
+                let relY = blk.promptStartRow - f.offset
+                guard relY >= 0 && relY <= f.rows else { continue }
+                let y = pad + Float(relY) * ch
+                over.append(box(pad, y, fullW, lineH, s.blockBorder, lineAlpha))
+            }
+        }
+        // Selected block highlight: faint ~7% accent wash + 2 pt left accent bar.
+        if let selID = f.selectedBlockID, let blk = f.blocks.first(where: { $0.id == selID }) {
+            let startY = max(-1, blk.promptStartRow - f.offset)
+            let endY = min(f.rows, blk.endRow - f.offset)
+            if startY <= endY {
+                let top = pad + Float(startY) * ch
+                let height = Float(endY - startY + 1) * ch
+                let barW = max(2, Float((2.0 * scale).rounded()))
+                let barX = max(0, pad - barW - Float((2.0 * scale).rounded()))
+                under.append(box(barX, top, fullW + (pad - barX), height, s.blockAccent, 0.07))
+                over.append(box(barX, top, barW, height, s.blockAccent, 0.85))
+            }
+        }
+        return (under, over)
+    }
 
     // MARK: Rows
 
@@ -93,16 +158,16 @@ public final class CellRenderer: @unchecked Sendable {
             if rows.count != f.lines.count || age != atlas.age || last?.style != s || last?.colors != f.colors { rows = [[Sprite]](repeating: [], count: f.lines.count); need = Set(f.lines.indices) }
             else if last?.cursor != f.cursor { for y in [last?.cursor?.row, f.cursor?.row] { if let y { need.insert(y) } } }
             age = atlas.age; last = (f.cursor, s, f.colors)
-            for y in need where y < f.lines.count { rows[y] = row(f, y, s); builtRows += 1 }
+            for y in need where y < f.lines.count { rows[y] = rowSprites(f.lines[y], y: y, f: f, s: s); builtRows += 1 }
             if age == atlas.age { return }
         }
     }
     private static func pack(_ v: UInt32, _ a: Double = 1) -> UInt32 { v >> 16 & 255 | v & 0xff00 | (v & 255) << 16 | UInt32(a * 255) << 24 }
     private static let joiners = Set("!#$%&*+-./:;<=>?@\\^|~_".unicodeScalars.map(\.value))
 
-    private func row(_ f: ScreenFrame, _ y: Int, _ s: RenderStyle) -> [Sprite] {
-        let cells = f.lines[y].cells, picked = f.lines[y].selected, cw = Float(atlas.width), ch = Float(atlas.height), pad = Float((s.padding * scale).rounded()), top = pad + Float(y) * ch
-        let cursor = s.cursorShown && f.cursor?.row == y ? f.cursor : nil, solid = cursor != nil && cursor!.shape == .block && s.focused
+    private func rowSprites(_ frameRow: FrameRow, y: Int, f: ScreenFrame, s: RenderStyle) -> [Sprite] {
+        let cells = frameRow.cells, picked = frameRow.selected, cw = Float(atlas.width), ch = Float(atlas.height), pad = Float((s.padding * scale).rounded()), top = pad + Float(y) * ch
+        let cursor = (y >= 0 && y < f.rows && s.cursorShown && f.cursor?.row == y) ? f.cursor : nil, solid = cursor != nil && cursor!.shape == .block && s.focused
         var under: [Sprite] = [], over: [Sprite] = []; over.reserveCapacity(cells.count)
         func box(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ c: UInt32, _ a: Double = 1) -> Sprite { Sprite(place: [x, y], size: [w, h], from: .zero, span: .zero, colour: Self.pack(c, a), kind: 0) }
         func put(_ k: GlyphAtlas.Key, _ x: Float, _ c: UInt32, _ a: Double) { let g = atlas.slot(k); if g.w > 0 { over.append(Sprite(place: [x + g.left, top + g.top], size: [g.w, g.h], from: [g.x, g.y], span: [g.w, g.h], colour: Self.pack(c, a), kind: g.colour ? 2 : 1)) } }

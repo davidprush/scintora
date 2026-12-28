@@ -26,13 +26,15 @@ public struct EngineLook: Equatable, Sendable {
     public var optionIsMeta = false, keypadMode = true
     public init() {}
 }
-public enum ScrollTo: Sendable { case top, bottom, by(Int) }
+public enum ScrollTo: Sendable { case top, bottom, by(Int), row(Int) }
 public enum SelectionStep: Sendable { case letter, word, line }
 
 /// One terminal. It is not safe to use from two threads at once; whoever owns it keeps it on one queue.
 public protocol TerminalEngine: AnyObject {
     var columns: Int { get }
     var rows: Int { get }
+    var scrollbackRows: Int { get }
+    var blocks: [CommandBlock] { get }
     var title: String { get }
     var folder: String { get }
     var onAlternateScreen: Bool { get }
@@ -65,6 +67,10 @@ public protocol TerminalEngine: AnyObject {
     func clearSelection()
     func selectedText() -> String?
     func text(scrollback: Bool) -> String
+    func restoreBlocks(_ blocks: [CommandBlock])
+    func block(atViewportRow row: Int) -> CommandBlock?
+    func blockText(_ block: CommandBlock, part: BlockCopyPart) -> String
+    func selectBlock(_ block: CommandBlock)
 
     func encode(_ k: KeyPress) -> Data
     func encode(_ m: MouseMove, cellWidth: Int, cellHeight: Int) -> Data
@@ -76,3 +82,12 @@ public protocol TerminalEngine: AnyObject {
     func replay() -> Data
 }
 public struct EngineError: Error, CustomStringConvertible { public let description: String; public init(_ s: String) { description = s } }
+
+public extension TerminalEngine {
+    var scrollbackRows: Int { 0 }
+    var blocks: [CommandBlock] { [] }
+    func restoreBlocks(_ blocks: [CommandBlock]) {}
+    func block(atViewportRow row: Int) -> CommandBlock? { nil }
+    func blockText(_ block: CommandBlock, part: BlockCopyPart) -> String { "" }
+    func selectBlock(_ block: CommandBlock) {}
+}

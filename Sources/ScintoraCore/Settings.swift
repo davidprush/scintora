@@ -49,6 +49,9 @@ public struct Profile: Codable, Equatable, Identifiable, Sendable {
     public var optionIsMeta = false, scrollFullScreen = true, keys: [KeyRule] = [], copyOnSelect = false, checkPaste = true, bracketedPaste = true, programsGetMouse = true
     // Advanced
     public var term = "xterm-256color", deleteSendsControlH = false, escapeNonASCII = false, pasteReturns = true, keypadMode = true, scrollOnInput = true, setsLocale = true
+    /// Opt-out automatic zsh/bash OSC 133 shell integration hook for semantic command blocks (nil defaults to true).
+    public var shellIntegration: Bool?
+    public var usesShellIntegration: Bool { get { shellIntegration ?? true } set { shellIntegration = newValue } }
     public var bellSound = true, bellFlash = false, flashOnlyWhenMuted = false, bellBadge = true, bellBounce = false, bounceUntilSeen = false
     /// Nil keeps everything.
     public var scrollback: Int? = 100_000

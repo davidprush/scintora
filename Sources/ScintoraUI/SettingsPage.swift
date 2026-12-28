@@ -179,7 +179,7 @@ struct SettingsPage: View {
         }
     }
     @ViewBuilder private var profileAdvanced: some View {
-        Panel("Terminal type") { Pick("Declare terminal as", "For shells started from now on.", Profile.terms.map { ($0, $0) }, b(\.term)); Switch("Set language variables", "LANG follows macOS when nothing else sets it.", b(\.setsLocale)) }
+        Panel("Terminal type") { Pick("Declare terminal as", "For shells started from now on.", Profile.terms.map { ($0, $0) }, b(\.term)); Switch("Set language variables", "LANG follows macOS when nothing else sets it.", b(\.setsLocale)); Switch("Automatic shell integration (command blocks)", "Adds an opt-out OSC 133 hook for zsh and bash without editing your dotfiles.", b(\.usesShellIntegration)) }
         Panel("Input") {
             Switch("Delete sends Control-H", "", b(\.deleteSendsControlH)); Switch("Escape non-ASCII input with Control-V", "", b(\.escapeNonASCII)); Switch("Paste line breaks as Return", "", b(\.pasteReturns)); Switch("Allow keypad mode", "Programs may give the number pad other meanings.", b(\.keypadMode)); Switch("Scroll to the bottom when typing", "", b(\.scrollOnInput))
         }

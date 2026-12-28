@@ -364,7 +364,7 @@ import ScintoraRender
     // MARK: Commands
 
     public func can(_ c: AppCommand) -> Bool {
-        switch c { case .rename, .restart, .delete: chosen != nil; case .interrupt, .clear, .resetDisplay, .find: feed != nil; case .ask: book.chosen.map { showsPrompt($0) && prompt(for: $0).isReady } ?? false; case .splitRight, .splitDown: page == .terminal && feed != nil; case .closePane, .nextPane, .previousPane: (layout?.sessions.count ?? 0) > 1; case .findNext, .findPrevious: finding; default: true }
+        switch c { case .rename, .restart, .delete: chosen != nil; case .interrupt, .clear, .resetDisplay, .find, .previousBlock, .nextBlock: feed != nil; case .ask: book.chosen.map { showsPrompt($0) && prompt(for: $0).isReady } ?? false; case .splitRight, .splitDown: page == .terminal && feed != nil; case .closePane, .nextPane, .previousPane: (layout?.sessions.count ?? 0) > 1; case .findNext, .findPrevious: finding; default: true }
     }
     public func run(_ c: AppCommand) {
         guard can(c) else { return }
@@ -374,7 +374,7 @@ import ScintoraRender
         case .interrupt: interrupt(); case .clear: clear(); case .resetDisplay: resetDisplay(); case .restart: book.chosen.map { propose(.restart($0)) }; case .delete: book.chosen.map { propose(.delete($0)) }
         case .find: page = .terminal; finding = true; case .findNext: findAgain(back: false); case .findPrevious: findAgain(back: true)
         case .splitRight: split(down: false); case .splitDown: split(down: true); case .closePane: closePane(); case .nextPane: stepPane(1); case .previousPane: stepPane(-1)
-        case .nextSession: step(1); case .previousSession: step(-1); case .toggleSidebar: toggleSidebar(); case .toggleTopBar: toggleTopBar(); case .toggleExpand: toggleExpandTerminal(); case .bigger: resize(1); case .smaller: resize(-1); case .usualSize: resize(0); case .settings: page = .settings
+        case .nextSession: step(1); case .previousSession: step(-1); case .previousBlock: terminal?.jumpBlock(previous: true); case .nextBlock: terminal?.jumpBlock(previous: false); case .toggleSidebar: toggleSidebar(); case .toggleTopBar: toggleTopBar(); case .toggleExpand: toggleExpandTerminal(); case .bigger: resize(1); case .smaller: resize(-1); case .usualSize: resize(0); case .settings: page = .settings
         case .copy, .paste, .selectAll, .closeWindow: break // AppKit sends these to whatever has the focus
         }
     }
