@@ -4,7 +4,7 @@ Public-safe orientation notes for AI coding agents and future maintainers. Start
 
 ## What this is
 
-Scintora is a native terminal for macOS 15+ on Apple Silicon whose sessions survive quits, crashes, updates and restarts. It adds plain-English commands from a local model and live-mirrored sessions across paired Macs. Current public release: `v1.1.2`. Repository: https://github.com/davidprush/scintora
+Scintora is a native terminal for macOS 15+ on Apple Silicon whose sessions survive quits, crashes, updates and restarts. It adds plain-English commands from a local model and live-mirrored sessions across paired Macs. Current public release: `v1.2.1`. Since 1.2.0 the terminal scrolls pixel-smoothly (up to 120 Hz on ProMotion displays) and groups each command and its output into discreet command blocks; 1.2.1 fixes jitter when scrolling up to the top of the scrollback. Repository: https://github.com/davidprush/scintora
 
 ## Entrypoints
 

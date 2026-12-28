@@ -7,13 +7,13 @@
 ![Swift](https://img.shields.io/badge/Swift-6%20%7C%20SwiftUI-F05138)
 ![License](https://img.shields.io/github/license/davidprush/scintora)
 
-![Scintora in the Dark theme: the Sessions sidebar, a running build, and the plain-English prompt bar](docs/screenshots/scintora-dark.png)
+![Scintora 1.2.1 in the Dark theme with blurred glass translucency: the Sessions sidebar, command blocks and the prompt bar](docs/screenshots/scintora-1.2.1-dark-blur.png)
 
 ## At a Glance
 
 | Field | Value |
 | --- | --- |
-| Current Release | `v1.1.2` |
+| Current Release | `v1.2.1` |
 | Platform | macOS 15+ (Apple Silicon / `arm64` only) |
 | Stack | Swift 6, SwiftUI, AppKit, Metal glyph atlas, libghostty-vt 1.1.0 (userland, no sudo) |
 | CLI Helper | `scintora-holder` (per-session helper that owns the pseudo-terminals); `Scintora --version` and `Scintora --self-check` |
@@ -47,6 +47,16 @@ Scintora is for people who keep long builds, monitors and remote shells open and
 - **Live-mirrored sessions across Macs.** Pair with a 6-digit short authentication string (SAS). Both Macs
   see the same screen, scrollback, title, folder and prompt line. Links fail over automatically in the order
   Thunderbolt → Ethernet → Wi-Fi, or an order you choose, with no line lost.
+- **Smooth pixel scrolling.** Trackpad gestures scroll the scrollback pixel by pixel, one to one with
+  native macOS momentum, at up to 120 Hz on ProMotion displays. Mouse-wheel notches, Page Up / Page Down and
+  jumps between command blocks ease smoothly, and snap straight to place when Reduce Motion is on.
+  Full-screen programs such as `btop`, `vim` and `less` keep their usual wheel behaviour. In 1.2.1, scrolling
+  up to the top of the scrollback with a mouse wheel or trackpad stops cleanly, with no jitter.
+- **Discreet command blocks.** Each command and its output form a quiet block, separated by a thin hairline
+  in the theme's own border colour. Click a block to select it, move between blocks with **⌘↑** and **⌘↓**,
+  and right-click a block to **Copy Command**, **Copy Output**, **Copy Full Block** or **Select Block Text**.
+  The shell hooks that mark each command never modify your dotfiles, and blocks stay with the session across
+  quits and relaunches.
 - **A layout you can shape.** Drag the Sessions sidebar between 170 and 380 pt, hide or show the sidebar
   (`⌥⌘S`) and the top bar (`⌥⌘T`), or use **Expand Terminal / Restore Panes** (`⌥⌘E`). Sidebar width,
   pane visibility, the panes remembered before expanding, the window frame, splits, the active session and
@@ -58,13 +68,13 @@ Scintora is for people who keep long builds, monitors and remote shells open and
 
 ## Screenshots
 
-| Dark theme | Light theme |
+| Dark theme, blurred glass | Light theme, blurred glass |
 | --- | --- |
-| ![Dark theme](docs/screenshots/scintora-dark.png) | ![Light theme](docs/screenshots/scintora-light.png) |
-| **Blurred glass** | **Live mirror from another Mac** |
-| ![Blurred glass translucency](docs/screenshots/scintora-blur-glass.png) | ![A session mirrored live from another Mac](docs/screenshots/scintora-remote-mirror.png) |
-| **Macs and links** | **AI & Models settings** |
-| ![The Macs page with Thunderbolt, Ethernet and Wi-Fi links](docs/screenshots/scintora-macs.png) | ![Settings: AI & Models finds local runners without loading a model](docs/screenshots/scintora-ai-models.png) |
+| ![Scintora in the Dark theme with blurred glass translucency and discreet command blocks](docs/screenshots/scintora-1.2.1-dark-blur.png) | ![Scintora in the Light theme with blurred glass translucency and discreet command blocks](docs/screenshots/scintora-1.2.1-light-blur.png) |
+| **Command blocks, Dark** | **Command blocks, Light** |
+| ![Dark theme: subtle hairlines separate each command and its output into quiet blocks](docs/screenshots/scintora-1.2.1-dark-blocks.png) | ![Light theme: subtle hairlines separate each command and its output into quiet blocks](docs/screenshots/scintora-1.2.1-light-blocks.png) |
+| **Selected command block** | **Right-click to copy a block** |
+| ![Dark theme: a clicked command block is selected with a faint accent wash and a left accent bar](docs/screenshots/scintora-1.2.1-dark-block-selected.png) | ![Dark theme: right-clicking a command block offers Copy Command, Copy Output, Copy Full Block and Select Block Text](docs/screenshots/scintora-1.2.1-block-copy-menu.png) |
 
 ## Requirements & Installation
 
@@ -75,12 +85,12 @@ Scintora is for people who keep long builds, monitors and remote shells open and
 
 ### Download the DMG (Recommended)
 
-1. Download `Scintora-1.1.2.dmg` and `SHA256SUMS-1.1.2.txt` from the
+1. Download `Scintora-1.2.1.dmg` and `SHA256SUMS-1.2.1.txt` from the
    [Releases](https://github.com/davidprush/scintora/releases) page.
 2. Check the download:
 
    ```sh
-   shasum -a 256 -c SHA256SUMS-1.1.2.txt
+   shasum -a 256 -c SHA256SUMS-1.2.1.txt
    ```
 
 3. Open the DMG and drag **Scintora** to **Applications**.
@@ -118,7 +128,7 @@ Check a packaged app without opening a window or touching your sessions:
 Expected output of `--version`:
 
 ```text
-Scintora 1.1.2
+Scintora 1.2.1
 ```
 
 `--self-check` (add `--json` for machine-readable output) checks the engine, the Metal renderer, settings, AI
@@ -324,7 +334,7 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## Roadmap & Acknowledgments
 
-- **History:** see [CHANGELOG.md](CHANGELOG.md) for releases from 0.1.0 through 1.1.2.
+- **History:** see [CHANGELOG.md](CHANGELOG.md) for releases from 0.1.0 through 1.2.1.
 - **Suite Bridge:** see [docs/SUITE_BRIDGE.md](docs/SUITE_BRIDGE.md).
 - **Acknowledgments:** Scintora includes **libghostty-vt 1.1.0** from [Ghostty](https://github.com/ghostty-org/ghostty), built without changes, which also contains Highway, simdutf, Wuffs, uucode and the Zig runtime. Scintora is not affiliated with or endorsed by the Ghostty project. No fonts and no AI models are included.
 
