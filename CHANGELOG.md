@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.2-beta.3 — 2027-01-02
+
+### Fixed
+- **Clear sequences split inside a CSI:** `GhosttyEngine.write(_:)` now carries a small ESC / CSI scanner across PTY reads, so `ESC [ H ESC [ 2 J ESC [ 3 J` still drops the previous blocks when a read splits inside `CSI 2 J` or `CSI 3 J`. Only an exact `CSI 2 J` arms the clear, and only a following exact `CSI 3 J` wipes blocks, so other CSIs do not. `CSI 2 J` alone and `CSI 3 J` alone keep their previous behaviour. The scan is linear in the bytes written and does not rescan the screen.
+- **Block menu after every prompt mark has scrolled off:** `reanchorSemanticBlocks()` no longer returns without updating blocks when no prompt marks remain. If output is still present, the newest block is kept across the remaining non-blank rows so a right-click there still finds it.
+
+## 1.2.2-beta.2 — 2027-01-02
+
+### Fixed
+- **Deterministic input-focus routing (independent of key window / screen lock):** Separated the pure focus-routing target (`PromptModel.InputFocusTarget` / `AppModel.desiredFocusTarget(for:)`) from the AppKit `makeFirstResponder` handoff. Explicit non-shell foreground programs (`ssh`, `sudo`, `read`, `vim`, `btop`, `less`) now hand focus to `TerminalView` immediately rather than waiting on a 250 ms timer, stale handoff tasks are cancelled on state transitions, and `BlockMenuAndSSHFocusMatrixTests` is serialized and checks both the pure focus state and AppKit responder deterministically. Kept the `DIRECT · <program>` indicator chip unchanged.
+- **Non-resize block-tracking hardening:** Added stateful cross-chunk detection for split `ESC c` (RIS) and split `CSI 2 J` + `CSI 3 J` (`clear`) sequences; fixed `scrollbackLimit` eviction to re-anchor on the first write crossing the limit and preserve a top clipped block when its prompt scrolls off while its output remains visible; extended blocks when real non-blank output arrives after a premature remote `OSC 133;D`; and re-anchored restored blocks in `restoreBlocks(_:)` when a mirror has a smaller scrollback limit than the holder.
+- **Network pairing test race (`Tests/ScintoraNetTests/Cables.swift`):** Synchronized `TestWiring`'s `real` port and `advert` state and gated `adverts()` on `real != 0` (matching real Bonjour `NWListener`), eliminating the race where `pair(with:)` dialed port `0` before the peer's listener finished binding and failed with `Waited too long for digits`.
+
+## 1.2.2-beta.1 — 2027-01-02
+
+### Fixed
+- **Block context menu & block tracking across resize, clear, reset and complex blocks:** `GhosttyEngine` now re-anchors semantic command blocks against `libghostty-vt`'s reflowed `GHOSTTY_ROW_DATA_SEMANTIC_PROMPT` / `GHOSTTY_CELL_DATA_SEMANTIC_CONTENT` metadata whenever the terminal resizes or reflows wrapped lines (such as long 100+ line pastes, heredocs, subshells, and split panes), and re-scans heuristic blocks after resize. Full clears (`CSI 2 J` + `CSI 3 J`) and `Reset Display` (`ESC c`) now wipe stale phantom blocks cleanly and sync the updated block list to mirrors. `OSC 133;C` arriving after a completed block opens a new block instead of mutating the previous one, `OSC 133;D` preserves partial final output lines without a trailing newline, and `Copy Command` / heuristic detection strip Powerlevel10k two-line `❯` prompts cleanly.
+- **Consistent input focus during SSH & interactive programs:** Formalized and hardened the input-focus rule: the bottom `PromptBar` holds focus whenever the local shell is at its prompt, and focus moves directly to `TerminalView` while an interactive, remote, or full-screen foreground program (`ssh`, `sudo`, `read`, `vim`, `btop`, `less`) runs. Added a `DIRECT · <program>` indicator chip (using the existing `Chip` style) in `PromptBar` while direct terminal input is active. Fixed automatic focus return to `PromptBar` after exiting SSH or alternate-screen apps—including retrying when SwiftUI is remounting the bar, notifying mirrors immediately on alternate-screen exit, and recovering automatically if an abnormal SSH exit leaves bracketed paste disabled.
+
 ## 1.2.1 — 2026-12-28
 
 ### Fixed

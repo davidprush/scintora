@@ -69,7 +69,7 @@ public final class SessionMirror: @unchecked Sendable {
                 syncModes(nil); onEvent(.closed); wire.close()
             }
         case .blocks:
-            guard let list = try? JSONDecoder().decode([CommandBlock].self, from: d), !list.isEmpty else { return }
+            guard let list = try? JSONDecoder().decode([CommandBlock].self, from: d) else { return }
             engineLock.lock(); engine?.restoreBlocks(list); engineLock.unlock()
             onEvent(.changed)
         case .output:

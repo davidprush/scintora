@@ -89,18 +89,66 @@ extension AppModel: PromptDesk {
         let p = prompt(for: id); if !p.knowsPaste { p.isReady = false; Task { try? await Task.sleep(for: .milliseconds(700)); self.follow(id) } }
     }
     public func raw(_ s: String, to id: String) { terminals.object(forKey: id as NSString)?.type(s) ?? feeds[id]?.send(Data(s.utf8)) }
-    /// Decides whether the line in the bar can be run now. Shells that take pastes as text say so exactly while they wait.
+    /// Input-focus rule:
+    /// - When the local shell is at its prompt (not on alternate screen), keyboard focus belongs in the bottom PromptBar.
+    /// - While an interactive or remote foreground program runs (e.g. ssh, sudo, read, vim, btop, less), keyboard focus moves directly to TerminalView so raw keys reach the program, with a clear indicator in the bar.
+    /// - When the foreground program or full-screen app exits back to the local shell, focus returns automatically to the PromptBar (even if SwiftUI is remounting the bar or an abnormal SSH exit left bracketed paste off).
+    /// Pure focus-routing target for a session, independent of window key state or screen lock.
+    public func desiredFocusTarget(for id: String) -> PromptModel.InputFocusTarget {
+        (showsPrompt(id) && prompt(for: id).isReady) ? .promptBar : .terminal
+    }
     func follow(_ id: String, force: Bool = false) {
         guard !still || force, let s = status[id] else { return }; let p = prompt(for: id), modes = mirror(id)?.cachedModes ?? feeds[id]?.use { ($0.onAlternateScreen, $0.mode(.bracketedPaste)) }
         let shell = s.atPrompt ?? Self.shells.contains(s.program), (whole, pastes) = modes ?? (false, false); if pastes, shell { p.knowsPaste = true }
-        let ready = modes != nil && s.state == .running && !isQuiet(id) && shell && !whole && (p.knowsPaste ? pastes : Date.now.timeIntervalSince(p.sentAt) > 0.6)
-        if p.isAway != whole { p.isAway = whole }; guard ready != p.isReady else { if whole { hand(id, toShell: true) }; return }; p.isReady = ready
-        if ready { hand(id, toShell: false) } else if whole { hand(id, toShell: true) } else { Task { try? await Task.sleep(for: .milliseconds(250)); if !p.isReady { self.hand(id, toShell: true) } } }
+        let pasteOK = p.knowsPaste ? (pastes || (s.atPrompt == true && Date.now.timeIntervalSince(p.sentAt) > 0.6 && p.returnedToPromptAt.map { Date.now.timeIntervalSince($0) >= 0.55 } == true)) : Date.now.timeIntervalSince(p.sentAt) > 0.6
+        if shell && !whole && s.state == .running && !isQuiet(id) && p.knowsPaste && !pastes {
+            if p.returnedToPromptAt == nil {
+                p.returnedToPromptAt = .now
+                Task { try? await Task.sleep(for: .milliseconds(600)); self.follow(id, force: force) }
+            }
+        } else {
+            p.returnedToPromptAt = nil
+        }
+        let ready = modes != nil && s.state == .running && !isQuiet(id) && shell && !whole && pasteOK
+        let wasAway = p.isAway
+        if p.isAway != whole { p.isAway = whole }
+        let target: PromptModel.InputFocusTarget = (showsPrompt(id) && ready) ? .promptBar : .terminal
+        if p.focusTarget != target { p.focusTarget = target }
+        let explicitForegroundProgram = !s.program.isEmpty && !Self.shells.contains(s.program) && (s.atPrompt == false)
+        if ready == p.isReady {
+            if whole || explicitForegroundProgram { p.focusHandTask?.cancel(); p.focusHandTask = nil; hand(id, toShell: true) }
+            else if wasAway && !whole && ready { p.focusHandTask?.cancel(); p.focusHandTask = nil; hand(id, toShell: false) }
+            return
+        }
+        p.isReady = ready
+        p.focusHandTask?.cancel(); p.focusHandTask = nil
+        if ready {
+            hand(id, toShell: false)
+        } else if whole || explicitForegroundProgram {
+            // An explicit interactive/remote/full-screen program (ssh, sudo, read, vim, btop, less) needs direct terminal input immediately.
+            hand(id, toShell: true)
+        } else {
+            // Brief debounce only for fast local shell builtins/commands so PromptBar does not flicker.
+            p.focusHandTask = Task { try? await Task.sleep(for: .milliseconds(250)); guard !Task.isCancelled, !p.isReady else { return }; self.hand(id, toShell: true) }
+        }
     }
-    /// Moves the keyboard between the bar and the terminal of one session. Any other field that has it keeps it.
-    private func hand(_ id: String, toShell: Bool) {
+    /// Moves the keyboard between the bar and the terminal of one session. Any other field (e.g. Find or Rename) keeps focus.
+    func hand(_ id: String, toShell: Bool, retries: Int = 3) {
         let e = editors.object(forKey: id as NSString), v = terminals.object(forKey: id as NSString); guard let w = v?.window ?? e?.window else { return }
-        if toShell { if let v, let e, w.firstResponder === e { w.makeFirstResponder(v) } } else if let e, w.firstResponder === v, book.chosen == id { w.makeFirstResponder(e) }
+        if toShell {
+            if let v, (e != nil && w.firstResponder === e) || w.firstResponder === w || w.firstResponder == nil {
+                w.makeFirstResponder(v)
+            }
+        } else if book.chosen == id {
+            if let e, e.window === w {
+                if w.firstResponder === v || w.firstResponder === w || w.firstResponder == nil {
+                    w.makeFirstResponder(e)
+                }
+            } else if retries > 0 {
+                // SwiftUI may still be remounting PromptBar after exiting alternate screen (e.g. vim/btop/less).
+                Task { try? await Task.sleep(for: .milliseconds(60)); if self.prompt(for: id).isReady { self.hand(id, toShell: false, retries: retries - 1) } }
+            }
+        }
     }
     /// Where typing goes for a session.
     func focusInput(_ id: String) { let p = prompt(for: id); if showsPrompt(id), p.isReady || (still && live), let e = editors.object(forKey: id as NSString) { e.window?.makeFirstResponder(e) } else if let v = terminals.object(forKey: id as NSString) { v.window?.makeFirstResponder(v) } }

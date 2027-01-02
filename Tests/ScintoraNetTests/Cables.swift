@@ -22,22 +22,35 @@ final class Cables: @unchecked Sendable {
     func add(_ w: TestWiring) { lock.withLock { macs[w.name] = w } }
     func remove(_ w: TestWiring) { lock.withLock { macs[w.name] = nil } }
     func find(_ name: String) -> TestWiring? { lock.withLock { macs[name] } }
-    func adverts() -> [Found] { lock.withLock { macs.values.compactMap { w in w.advert.map { Found(service: w.name, id: $0.id, isOpen: $0.isOpen) } } }.sorted { $0.service < $1.service } }
+    func adverts() -> [Found] {
+        let wires = lock.withLock { Array(macs.values) }
+        return wires.compactMap { w in w.publishedAdvert().map { Found(service: w.name, id: $0.id, isOpen: $0.isOpen) } }.sorted { $0.service < $1.service }
+    }
     func tell() { lock.withLock { Array(macs.values) }.forEach { $0.changed() } }
 }
 final class TestWiring: Wiring, @unchecked Sendable {
     let name: String, cables: Cables, kinds: [LinkKind]
+    private let stateLock = NSLock()
     private var queue = DispatchQueue.main, change: (@Sendable () -> Void)?, hear: (@Sendable ([Found], String?) -> Void)?, listener: NWListener?
-    private(set) var real: UInt16 = 0, advert: Advert?, dials = 0
+    private var _real: UInt16 = 0, _advert: Advert?
+    private(set) var dials = 0
+    var real: UInt16 { stateLock.withLock { _real } }
+    var advert: Advert? { stateLock.withLock { _advert } }
+    /// Matches real Bonjour (NWListener): a peer is only advertised once its listener is bound and ready on a real port.
+    func publishedAdvert() -> Advert? { stateLock.withLock { _real != 0 ? _advert : nil } }
     init(_ name: String, _ c: Cables, _ kinds: [LinkKind] = [.thunderbolt, .ethernet, .wifi]) { self.name = name; cables = c; self.kinds = kinds; c.add(self) }
     var ports: [ScintoraNet.Port] { kinds.filter { cables[$0] != .cut }.map { ScintoraNet.Port(name: "port-\($0.rawValue)", kind: $0, addresses: ["\(name)-\($0.rawValue)"]) } }
     func start(on q: DispatchQueue, changed: @escaping @Sendable () -> Void) { queue = q; change = changed }
     func changed() { queue.async { self.change?(); self.hear?(self.cables.adverts(), nil) } }
     func listen(_ port: UInt16?, _ a: Advert?, accept: @escaping @Sendable (any Carrier) -> Void, open: @escaping @Sendable (UInt16?, String?) -> Void) {
-        advert = a; let q = queue; DispatchQueue.global().async { [cables] in cables.tell() }; guard port != nil else { listener?.cancel(); listener = nil; real = 0; open(nil, nil); return }; guard listener == nil else { return }
+        let alreadyReady = stateLock.withLock { _advert = a; return _real != 0 }
+        let q = queue
+        if alreadyReady { DispatchQueue.global().async { [cables] in cables.tell() } }
+        guard port != nil else { listener?.cancel(); listener = nil; stateLock.withLock { _real = 0 }; open(nil, nil); DispatchQueue.global().async { [cables] in cables.tell() }; return }
+        guard listener == nil else { return }
         let p = NWParameters.tcp; p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any); let l = try! NWListener(using: p); listener = l
         l.newConnectionHandler = { [cables] c in accept(TestCarrier(c, cables, kind: nil)) }
-        l.stateUpdateHandler = { [weak self] s in if case .ready = s { self?.real = l.port!.rawValue; open(47190, nil); self?.cables.tell() } }; l.start(queue: q)
+        l.stateUpdateHandler = { [weak self] s in if case .ready = s { self?.stateLock.withLock { self?._real = l.port!.rawValue }; open(47190, nil); self?.cables.tell() } }; l.start(queue: q)
     }
     func browse(_ on: Bool, found: @escaping @Sendable ([Found], String?) -> Void) { hear = on ? found : nil; if on { let c = cables; queue.async { found(c.adverts(), nil) } } }
     func dial(_ t: Target, by port: ScintoraNet.Port?) -> any Carrier {

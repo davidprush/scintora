@@ -85,7 +85,88 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     public var wantsMouse: Bool { number(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false) }
     public func mode(_ m: TerminalMode) -> Bool { var c = GhosttyTerminalModeConfig(mode: m.rawValue, value: false); return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_MODE, &c) == GHOSTTY_SUCCESS && c.value }
 
+    private static let risSequence = Data([0x1b, 0x63]) // ESC c (RIS)
+    private static let clearScrollbackSequence = Data([0x1b, 0x5b, 0x33, 0x4a]) // CSI 3 J
+    private static let clearScreenSequence = Data([0x1b, 0x5b, 0x32, 0x4a]) // CSI 2 J
+    private enum SequenceCarry { case ground, escape, csi }
+    private var sequenceCarry = SequenceCarry.ground
+    private var csiParams: [UInt8] = []
+    private var csiOverflow = false
+    private var sawClearScreenPendingScrollback = false
+
     public func write(_ data: Data) {
+        guard !data.isEmpty else { return }
+        // Observe ESC c, CSI 2 J and CSI 3 J across PTY read boundaries.
+        // Bytes are still delivered to the terminal unchanged; the scanner only
+        // decides where a completed reset or paired clear should drop old blocks.
+        let bytes = [UInt8](data)
+        var segmentStart = 0
+        for index in bytes.indices {
+            let b = bytes[index]
+            var wipeBlocks = false
+            switch sequenceCarry {
+            case .ground:
+                if b == 0x1b {
+                    sequenceCarry = .escape
+                } else if sawClearScreenPendingScrollback, b == 0x0a {
+                    sawClearScreenPendingScrollback = false
+                }
+            case .escape:
+                if b == 0x5b {
+                    sequenceCarry = .csi
+                    csiParams.removeAll(keepingCapacity: true)
+                    csiOverflow = false
+                } else if b == 0x63 {
+                    if !onAlternateScreen { wipeBlocks = true }
+                    sequenceCarry = .ground
+                } else if b == 0x1b {
+                    sequenceCarry = .escape
+                } else {
+                    sequenceCarry = .ground
+                }
+            case .csi:
+                if (0x30...0x3f).contains(b) || (0x20...0x2f).contains(b) {
+                    if csiParams.count < 8 { csiParams.append(b) } else { csiOverflow = true }
+                } else if (0x40...0x7e).contains(b) {
+                    if !csiOverflow, !onAlternateScreen, b == 0x4a {
+                        if csiParams == [0x32] {
+                            sawClearScreenPendingScrollback = true
+                        } else if csiParams == [0x33], sawClearScreenPendingScrollback {
+                            wipeBlocks = true
+                        }
+                    }
+                    sequenceCarry = .ground
+                    csiParams.removeAll(keepingCapacity: true)
+                    csiOverflow = false
+                } else if b == 0x1b {
+                    sequenceCarry = .escape
+                    csiParams.removeAll(keepingCapacity: true)
+                    csiOverflow = false
+                } else {
+                    sequenceCarry = .ground
+                    csiParams.removeAll(keepingCapacity: true)
+                    csiOverflow = false
+                }
+            }
+            if wipeBlocks {
+                let end = index + 1
+                if end > segmentStart {
+                    writeChunk(Data(bytes[segmentStart..<end]))
+                }
+                if !onAlternateScreen {
+                    _blocks.removeAll()
+                    lastHeuristicScanRow = -1
+                    sawClearScreenPendingScrollback = false
+                }
+                segmentStart = end
+            }
+        }
+        if segmentStart < bytes.count {
+            writeChunk(Data(bytes[segmentStart..<bytes.count]))
+        }
+    }
+
+    private func writeChunk(_ data: Data) {
         let wasAlt = onAlternateScreen
         let beforeSB = wasAlt ? 0 : scrollbackRows
         let beforeY = wasAlt ? 0 : activeCursorRow
@@ -95,24 +176,51 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
             let afterSB = scrollbackRows
             if afterSB < beforeSB {
                 shiftBlocks(by: beforeSB - afterSB)
-            } else if lfCount > 0, let lim = scrollbackLimit, lim > 0, afterSB >= lim {
-                let pushed = max(0, lfCount - max(0, (rows - 1) - beforeY))
-                let growth = max(0, afterSB - beforeSB)
-                let trimmed = max(0, pushed - growth)
-                if trimmed > 0 { shiftBlocks(by: trimmed) }
+            } else if let lim = scrollbackLimit, lim > 0, afterSB >= lim {
+                if sawSemanticPrompt && !_blocks.isEmpty {
+                    // Re-anchor from the terminal's own prompt marks once the scrollback is full and rows are being evicted.
+                    if afterSB == beforeSB { reanchorSemanticBlocks() }
+                } else if !sawSemanticPrompt, lfCount > 0 {
+                    let pushed = max(0, lfCount - max(0, (rows - 1) - beforeY))
+                    let growth = max(0, afterSB - beforeSB)
+                    let trimmed = max(0, pushed - growth)
+                    if trimmed > 0 { shiftBlocks(by: trimmed) }
+                }
             }
             if !sawSemanticPrompt, data.contains(0x0a) {
                 scanHeuristicPrompts()
-            } else if let last = _blocks.last, !last.isComplete, last.outputStartRow != nil {
+            } else if let last = _blocks.last {
                 let cur = scrollbackRows + activeCursorRow
-                if cur > last.endRow { _blocks[_blocks.count - 1].endRow = cur }
+                if cur > last.endRow {
+                    if !last.isComplete {
+                        _blocks[_blocks.count - 1].endRow = cur
+                    } else {
+                        // Extend a completed block if real non-blank output arrives before the next OSC 133;A
+                        // (for example after a nested remote ssh emitted a premature OSC 133;D mid-block).
+                        var nonBlankEnd = last.endRow
+                        for r in stride(from: cur, through: last.endRow + 1, by: -1) {
+                            if !plainText(fromRow: r, toRow: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                nonBlankEnd = r
+                                break
+                            }
+                        }
+                        if nonBlankEnd > last.endRow {
+                            _blocks[_blocks.count - 1].endRow = nonBlankEnd
+                        }
+                    }
+                }
             }
         }
     }
     public func resize(columns c: Int, rows r: Int, cellWidth: Int, cellHeight: Int) {
+        let wasAlt = onAlternateScreen
+        let oldSB = wasAlt ? 0 : scrollbackRows
         let c = UInt16(clamping: max(1, c)), r = UInt16(clamping: max(1, r))
         hooks.size = GhosttySizeReportSize(rows: r, columns: c, cell_width: UInt32(max(0, cellWidth)), cell_height: UInt32(max(0, cellHeight)))
         ghostty_terminal_resize(t, c, r, UInt32(max(0, cellWidth)), UInt32(max(0, cellHeight))); fresh = true
+        if !wasAlt && !onAlternateScreen && !_blocks.isEmpty {
+            reanchorBlocksAfterResize(oldScrollback: oldSB)
+        }
     }
     public func reset() { ghostty_terminal_reset(t); _blocks.removeAll(); lastHeuristicScanRow = -1; fresh = true }
     public func setColors(_ c: TerminalColors) {
@@ -200,6 +308,7 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     private func readRow(_ row: inout FrameRow, _ w: Int, _ text: UInt32, _ back: UInt32, _ c: GhosttyRenderStateColors) {
         var pick = GhosttyRenderStateRowSelection(); pick.size = MemoryLayout<GhosttyRenderStateRowSelection>.size
         row.selected = ghostty_render_state_row_get(rowsAt, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &pick) == GHOSTTY_SUCCESS && pick.start_x <= pick.end_x ? Int(pick.start_x)...Int(pick.end_x) : nil
+
         row.cells.removeAll(keepingCapacity: true); row.cells.reserveCapacity(w)
         guard ghostty_render_state_row_get(rowsAt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cellsAt) == GHOSTTY_SUCCESS else { row.cells = [FrameCell](repeating: FrameCell(), count: w); return }
         while row.cells.count < w, ghostty_render_state_row_cells_next(cellsAt) {
@@ -340,6 +449,14 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         _blocks = blocks
         nextBlockID = (blocks.map(\.id).max() ?? 0) + 1
         if blocks.contains(where: { $0.source == .semantic }) { sawSemanticPrompt = true }
+        let maxRow = max(0, scrollbackRows + rows - 1)
+        if let maxEnd = _blocks.map(\.endRow).max(), maxEnd > maxRow {
+            if sawSemanticPrompt {
+                reanchorSemanticBlocks()
+            } else {
+                shiftBlocks(by: maxEnd - maxRow)
+            }
+        }
         fresh = true
     }
 
@@ -351,6 +468,158 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         guard trimmed > 0 else { return }
         _blocks = _blocks.compactMap { $0.shifted(by: trimmed) }
         lastHeuristicScanRow = max(-1, lastHeuristicScanRow - trimmed)
+    }
+
+    private func rowSemanticPrompt(atScreenRow absRow: Int) -> GhosttyRowSemanticPrompt {
+        guard var ref = screenPoint(column: 0, row: absRow) else { return GHOSTTY_ROW_SEMANTIC_NONE }
+        var row = GhosttyRow()
+        guard ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS else { return GHOSTTY_ROW_SEMANTIC_NONE }
+        var sp = GHOSTTY_ROW_SEMANTIC_NONE
+        guard ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &sp) == GHOSTTY_SUCCESS else { return GHOSTTY_ROW_SEMANTIC_NONE }
+        return sp
+    }
+
+    private func rowFirstSemanticContent(atScreenRow absRow: Int) -> GhosttyCellSemanticContent? {
+        guard columns > 0 else { return nil }
+        for x in 0..<min(columns, 16) {
+            guard var ref = screenPoint(column: x, row: absRow) else { continue }
+            var cell = GhosttyCell()
+            guard ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS else { continue }
+            var tag = GHOSTTY_CELL_CONTENT_CODEPOINT
+            ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag)
+            var code: UInt32 = 0
+            if tag == GHOSTTY_CELL_CONTENT_CODEPOINT || tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME {
+                ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &code)
+            }
+            if code == 0 || code == 32 { continue }
+            var sc = GHOSTTY_CELL_SEMANTIC_OUTPUT
+            if ghostty_cell_get(cell, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &sc) == GHOSTTY_SUCCESS {
+                return sc
+            }
+        }
+        return nil
+    }
+
+    /// Re-anchors semantic blocks against libghostty-vt's reflowed row semantic prompt metadata after resize or scrollback trim.
+    private func reanchorSemanticBlocks() {
+        let totalRows = scrollbackRows + rows
+        guard totalRows > 0, !_blocks.isEmpty else { return }
+        var promptStarts: [Int] = []
+        var prevWasPrompt = false
+        for r in 0..<totalRows {
+            let sp = rowSemanticPrompt(atScreenRow: r)
+            let isPrimary = (sp == GHOSTTY_ROW_SEMANTIC_PROMPT)
+            if isPrimary && !prevWasPrompt {
+                promptStarts.append(r)
+            }
+            prevWasPrompt = isPrimary || (sp == GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION)
+        }
+        if promptStarts.isEmpty {
+            // Every prompt mark has scrolled off, but output of the newest block can still be on screen.
+            // Keep that block over the remaining non-blank rows so its menu is not lost.
+            if let last = _blocks.last, rowHasText(fromRow: 0, toRow: totalRows - 1) {
+                var endRow = totalRows - 1
+                while endRow > 0 && plainText(fromRow: endRow, toRow: endRow).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    endRow -= 1
+                }
+                var clipped = last
+                clipped.promptStartRow = 0
+                clipped.commandStartRow = 0
+                if clipped.outputStartRow != nil || clipped.isComplete { clipped.outputStartRow = 0 }
+                clipped.endRow = endRow
+                _blocks = [clipped]
+            }
+            return
+        }
+        // Align discovered prompt starts with our semantic blocks from newest to oldest.
+        let count = min(promptStarts.count, _blocks.count)
+        let blockOffset = _blocks.count - count
+        let promptOffset = promptStarts.count - count
+        var updated: [CommandBlock] = []
+        updated.reserveCapacity(count + 1)
+        let curAbs = min(totalRows - 1, scrollbackRows + activeCursorRow)
+        // If an older block's prompt scrolled off the top of scrollback while its output is still visible above promptStarts[0],
+        // preserve that top clipped block so right-clicking its visible output still offers block actions.
+        let firstPrompt = promptStarts[promptOffset]
+        if firstPrompt > 0, blockOffset > 0 {
+            var topEnd = firstPrompt - 1
+            while topEnd > 0 && plainText(fromRow: topEnd, toRow: topEnd).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                topEnd -= 1
+            }
+            if topEnd >= 0, rowHasText(fromRow: 0, toRow: topEnd) {
+                var clipped = _blocks[blockOffset - 1]
+                clipped.promptStartRow = 0
+                clipped.commandStartRow = 0
+                clipped.outputStartRow = 0
+                clipped.endRow = topEnd
+                updated.append(clipped)
+            }
+        }
+        for i in 0..<count {
+            var b = _blocks[blockOffset + i]
+            let pStart = promptStarts[promptOffset + i]
+            let nextStart = (i + 1 < count) ? promptStarts[promptOffset + i + 1] : (curAbs + 1)
+            let rawEnd = max(pStart, min(totalRows - 1, nextStart - 1))
+            var endRow = rawEnd
+            if i + 1 < count {
+                // Trim trailing blank rows before the next prompt if the block had content above.
+                while endRow > pStart && plainText(fromRow: endRow, toRow: endRow).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    endRow -= 1
+                }
+            } else if !b.isComplete {
+                endRow = max(pStart, curAbs)
+            }
+            b.promptStartRow = pStart
+            var cmdStart = pStart
+            var outStart: Int? = nil
+            for r in pStart...endRow {
+                if let sc = rowFirstSemanticContent(atScreenRow: r) {
+                    if sc == GHOSTTY_CELL_SEMANTIC_INPUT && cmdStart == pStart {
+                        cmdStart = r
+                    } else if sc == GHOSTTY_CELL_SEMANTIC_OUTPUT {
+                        outStart = r
+                        break
+                    }
+                }
+            }
+            b.commandStartRow = cmdStart
+            if b.outputStartRow != nil {
+                b.outputStartRow = outStart ?? min(endRow, cmdStart + 1)
+            } else if let outStart, b.isComplete {
+                b.outputStartRow = outStart
+            }
+            b.endRow = max(pStart, endRow)
+            updated.append(b)
+        }
+        _blocks = updated
+    }
+
+    private func reanchorBlocksAfterResize(oldScrollback: Int) {
+        let totalRows = scrollbackRows + rows
+        guard totalRows > 0 else { _blocks.removeAll(); return }
+        if sawSemanticPrompt {
+            let before = _blocks
+            reanchorSemanticBlocks()
+
+            if _blocks == before && scrollbackRows != oldScrollback {
+                let delta = scrollbackRows - oldScrollback
+                let maxRow = max(0, totalRows - 1)
+                _blocks = _blocks.compactMap { b in
+                    let newEnd = min(maxRow, b.endRow + delta)
+                    guard newEnd >= 0 else { return nil }
+                    var copy = b
+                    copy.promptStartRow = min(newEnd, max(0, b.promptStartRow + delta))
+                    copy.commandStartRow = min(newEnd, max(copy.promptStartRow, b.commandStartRow + delta))
+                    if let o = b.outputStartRow { copy.outputStartRow = min(newEnd, max(copy.commandStartRow, o + delta)) }
+                    copy.endRow = newEnd
+                    return copy
+                }
+            }
+        } else {
+            _blocks.removeAll()
+            lastHeuristicScanRow = -1
+            scanHeuristicPrompts(full: true)
+        }
     }
 
     private func handleSemanticPrompt(_ ev: GhosttyTerminalSemanticPrompt) {
@@ -373,7 +642,10 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
             let id = nextBlockID; nextBlockID += 1
             _blocks.append(CommandBlock(id: id, promptStartRow: absRow, commandStartRow: absRow, outputStartRow: nil, endRow: absRow, exitCode: nil, commandText: nil, isComplete: false, source: .semantic))
         case GHOSTTY_SEMANTIC_PROMPT_INPUT_START:
-            if !_blocks.isEmpty {
+            if _blocks.isEmpty || _blocks.last?.isComplete == true {
+                let id = nextBlockID; nextBlockID += 1
+                _blocks.append(CommandBlock(id: id, promptStartRow: absRow, commandStartRow: absRow, outputStartRow: nil, endRow: absRow, exitCode: nil, commandText: nil, isComplete: false, source: .semantic))
+            } else {
                 _blocks[_blocks.count - 1].commandStartRow = absRow
                 _blocks[_blocks.count - 1].endRow = max(_blocks[_blocks.count - 1].endRow, absRow)
             }
@@ -381,7 +653,11 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
             let cmd: String? = (ev.command.ptr != nil && ev.command.len > 0)
                 ? String(decoding: UnsafeBufferPointer(start: ev.command.ptr!, count: ev.command.len), as: UTF8.self)
                 : nil
-            if !_blocks.isEmpty {
+            if _blocks.isEmpty || _blocks.last?.isComplete == true {
+                let id = nextBlockID; nextBlockID += 1
+                let pStart = max(0, absRow - 1)
+                _blocks.append(CommandBlock(id: id, promptStartRow: pStart, commandStartRow: pStart, outputStartRow: absRow, endRow: absRow, exitCode: nil, commandText: cmd, isComplete: false, source: .semantic))
+            } else {
                 let idx = _blocks.count - 1
                 _blocks[idx].outputStartRow = absRow
                 _blocks[idx].endRow = max(_blocks[idx].endRow, absRow)
@@ -391,7 +667,8 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
             if !_blocks.isEmpty {
                 let idx = _blocks.count - 1
                 let b = _blocks[idx]
-                let end = absRow > b.promptStartRow ? absRow - 1 : absRow
+                let curLineBlank = plainText(fromRow: absRow, toRow: absRow).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let end = (absRow > b.promptStartRow && curLineBlank) ? absRow - 1 : absRow
                 _blocks[idx].endRow = max(b.promptStartRow, end)
                 _blocks[idx].exitCode = ev.has_exit_code ? ev.exit_code : nil
                 _blocks[idx].isComplete = true
@@ -402,9 +679,9 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         if _blocks.count > 2000 { _blocks.removeFirst(_blocks.count - 2000) }
     }
 
-    private func scanHeuristicPrompts() {
+    private func scanHeuristicPrompts(full: Bool = false) {
         let curAbs = scrollbackRows + activeCursorRow
-        let start = max(0, max(lastHeuristicScanRow + 1, curAbs - 32))
+        let start = full ? 0 : max(0, max(lastHeuristicScanRow + 1, curAbs - 32))
         guard start <= curAbs else { return }
         for r in start...curAbs {
             let line = plainText(fromRow: r, toRow: r).trimmingCharacters(in: .newlines)
@@ -429,6 +706,16 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
     public static func parseHeuristicPrompt(_ line: String) -> (prompt: String, command: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
+        // Powerlevel10k / oh-my-zsh 2-line prompts place ❯ or ➜ at column 0.
+        for lead in ["❯ ", "➜ "] {
+            if trimmed.hasPrefix(lead) {
+                let cmd = String(trimmed.dropFirst(lead.count)).trimmingCharacters(in: .whitespaces)
+                return (lead, cmd)
+            }
+        }
+        if trimmed == "❯" || trimmed == "➜" {
+            return (trimmed, "")
+        }
         for sigil in [" % ", " $ ", " # ", " ❯ ", " ➜ "] {
             if let range = trimmed.range(of: sigil) {
                 let prefix = String(trimmed[..<range.lowerBound])
@@ -455,6 +742,9 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         guard !onAlternateScreen, row >= 0, row < rows else { return nil }
         let bar = number(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar())
         let absRow = Int(bar.offset) + row
+        if let selectable = _blocks.last(where: { $0.isSelectable && $0.contains(absoluteRow: absRow) }) {
+            return selectable
+        }
         return _blocks.last { $0.contains(absoluteRow: absRow) }
     }
 
@@ -462,6 +752,15 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
         var g = GhosttyGridRef(), v = GhosttyPoint(); v.tag = GHOSTTY_POINT_TAG_SCREEN
         v.value.coordinate = GhosttyPointCoordinate(x: UInt16(clamping: min(max(0, column), max(0, columns - 1))), y: UInt32(clamping: max(0, row)))
         return ghostty_terminal_grid_ref(t, v, &g) == GHOSTTY_SUCCESS ? g : nil
+    }
+
+    /// True when any row in the inclusive range has a non-blank cell. Stops at the first hit, so a long clipped block stays cheap.
+    private func rowHasText(fromRow startRow: Int, toRow endRow: Int) -> Bool {
+        guard startRow <= endRow else { return false }
+        for r in startRow...endRow {
+            if !plainText(fromRow: r, toRow: r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        }
+        return false
     }
 
     private func plainText(fromRow startRow: Int, toRow endRow: Int) -> String {
@@ -478,7 +777,17 @@ public final class GhosttyEngine: TerminalEngine, @unchecked Sendable {
             if let cmd = block.commandText, !cmd.isEmpty { return cmd }
             let endCmd = block.outputStartRow.map { max(block.commandStartRow, $0 - 1) } ?? block.endRow
             let raw = plainText(fromRow: block.commandStartRow, toRow: endCmd).trimmingCharacters(in: .whitespacesAndNewlines)
-            if let parsed = Self.parseHeuristicPrompt(raw), !parsed.command.isEmpty { return parsed.command }
+            var cmdLines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            // Strip a leading p10k 2-line prompt header (e.g. " ~" above "❯ cmd").
+            if cmdLines.count >= 2, let parsed = Self.parseHeuristicPrompt(cmdLines[1]), !parsed.command.isEmpty {
+                cmdLines.removeFirst()
+                cmdLines[0] = parsed.command
+                return cmdLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let first = cmdLines.first, let parsed = Self.parseHeuristicPrompt(first), !parsed.command.isEmpty {
+                cmdLines[0] = parsed.command
+                return cmdLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             return raw
         case .output:
             guard let outStart = block.outputStartRow, outStart <= block.endRow else { return "" }

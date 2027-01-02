@@ -43,8 +43,13 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     public private(set) var isEnglish = false
     /// The shell waits for a line. While a program runs, keys go to that program instead.
     public package(set) var isReady = false
+    /// Pure focus-routing target decided from shell/program state (independent of window key state or screen lock).
+    public enum InputFocusTarget: String, Equatable, Sendable { case promptBar, terminal }
     /// A program uses the whole screen, so the bar is out of its way.
     public package(set) var isAway = false
+    /// Where keyboard input should be routed for this session.
+    public package(set) var focusTarget = InputFocusTarget.promptBar
+    @ObservationIgnored var focusHandTask: Task<Void, Never>?
     /// Plain Return was pressed on a risky line.
     public private(set) var refused = false
     @ObservationIgnored public weak var desk: (any PromptDesk)?
@@ -58,6 +63,7 @@ public struct Said: Equatable, Sendable { public var question: String, why: Stri
     @ObservationIgnored private var hearing = false
     private var forced = false
     @ObservationIgnored private var hushed: Int?
+    @ObservationIgnored package var returnedToPromptAt: Date?
     @ObservationIgnored private var landed = Date.distantPast
     @ObservationIgnored private var searching = false
     /// Where in the earlier lines the arrows are, and what was typed before.

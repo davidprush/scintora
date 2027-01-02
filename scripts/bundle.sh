@@ -4,13 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"; OUT="${1:-$ROOT/dist}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-VERSION="$(sed -n 's/.*number = "\([0-9.]*\)".*/\1/p' Sources/ScintoraCore/Version.swift)"
+VERSION="$(sed -n 's/.*number = "\([^"]*\)".*/\1/p' Sources/ScintoraCore/Version.swift)"
 DMG="$OUT/Scintora-$VERSION.dmg"
 [ ! -e "$DMG" ] || { echo "$DMG exists already. Give another folder or raise the version." >&2; exit 1; }
 
 # The vendored library must be the one that was recorded when it was built.
 ( cd Vendor && shasum -a 256 -c GhosttyVt.sha256 >/dev/null )
-swift build -c release --arch arm64 -j 4 -Xswiftc -file-prefix-map -Xswiftc "$ROOT=." 
+swift build -c release --arch arm64 -j "${SCINTORA_BUILD_JOBS:-2}" -Xswiftc -file-prefix-map -Xswiftc "$ROOT=." 
 BIN="$(swift build -c release --arch arm64 --show-bin-path)"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/scintora-bundle.XXXXXX")"; trap 'rm -rf "$STAGE"' EXIT

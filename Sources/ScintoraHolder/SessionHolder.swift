@@ -105,11 +105,11 @@ public final class SessionHolder: @unchecked Sendable {
         tell(force: true)
     }
     private func take(_ d: Data) {
-        let was = engine.mode(.bracketedPaste); spoke = .now; engine.write(d); let at = Data(number: written); written += UInt64(d.count)
+        let was = engine.mode(.bracketedPaste), wasAlt = engine.onAlternateScreen; spoke = .now; engine.write(d); let at = Data(number: written); written += UInt64(d.count)
         for g in guests where g.hello?.view == true && !g.stale {
             if g.wire.pending > Self.tooMuch { g.wire.forget(); g.stale = true } else { g.wire.send(.output, at, d) }
         }
-        if engine.mode(.bracketedPaste) != was { tell() } // the shell's prompt came or went, which the prompt bar wants to know at once
+        if engine.mode(.bracketedPaste) != was || engine.onAlternateScreen != wasAlt { tell() } // the shell's prompt or alt-screen came or went, which the prompt bar wants to know at once
     }
     private func ended(_ code: Int32) {
         pty = nil; state = .ended(code); typing = nil; placed = nil
@@ -148,8 +148,8 @@ public final class SessionHolder: @unchecked Sendable {
         case .restart: if let p = pty { startAgain = true; p.end() } else { restarts += 1; restored = nil; note("Restarted"); start() }
         case .end: leaving = true; if let p = pty { p.end() } else { leave() }
         // Clear tidies the picture only. At the prompt the shell is asked to draw its line again.
-        case .clear: guard !engine.onAlternateScreen else { return }; take(Data("\u{1b}[H\u{1b}[2J\u{1b}[3J".utf8)); if let p = pty, p.front == p.pid { p.write(Data([12])) }
-        case .resetDisplay: take(Data("\u{1b}c".utf8)); if let p = pty { if p.front == p.pid { p.write(Data([12])) } else { p.redraw() } }
+        case .clear: guard !engine.onAlternateScreen else { return }; take(Data("\u{1b}[H\u{1b}[2J\u{1b}[3J".utf8)); broadcastBlocks(); if let p = pty, p.front == p.pid { p.write(Data([12])) }
+        case .resetDisplay: take(Data("\u{1b}c".utf8)); broadcastBlocks(); if let p = pty { if p.front == p.pid { p.write(Data([12])) } else { p.redraw() } }
         case .again: show(g)
         default: break
         }
@@ -161,11 +161,14 @@ public final class SessionHolder: @unchecked Sendable {
         else { g.wire.send(.screen, at, Data([1]), (try? JSONEncoder().encode(size)).map { Data(number: UInt64($0.count)) + $0 } ?? Data(), engine.replay()) }
         if !engine.blocks.isEmpty { g.wire.send(.blocks, json: engine.blocks) }
     }
+    private func broadcastBlocks() {
+        for g in guests where g.hello?.view == true && !g.stale { g.wire.send(.blocks, json: engine.blocks) }
+    }
     private func resize(_ s: GridSize) {
         guard s != size else { return }; size = s
         engine.resize(columns: s.columns, rows: s.rows, cellWidth: s.cellWidth, cellHeight: s.cellHeight); pty?.resize(s)
         // Sent in line with the output, so every window changes at the same point.
-        for g in guests where g.hello?.view == true && !g.stale { g.wire.send(.resized, json: s) }
+        for g in guests where g.hello?.view == true && !g.stale { g.wire.send(.resized, json: s); g.wire.send(.blocks, json: engine.blocks) }
         try? Places.write(JSONEncoder().encode(Record(info: info, size: s)), to: places.record(info.id))
     }
     private func status() -> SessionStatus {
